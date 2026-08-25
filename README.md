@@ -1,4 +1,4 @@
-# M5 Ultimate / M6-Killer Initiative
+# M5 Ultimate
 
 ## Executive Summary & Architectural Objectives
 This project was initiated to unlock the hardware capabilities of the Apple M5 Pro architecture (0 E-Core, 48GB UMA) utilizing bare-metal and kernel-level reverse-engineering methodologies. 
