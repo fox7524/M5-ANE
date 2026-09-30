@@ -461,7 +461,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             let font = NSFont.systemFont(ofSize: 12, weight: .bold)
-            let title = "M5 ⚡️"
+            let title = "M5U"
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .kern: -0.5
