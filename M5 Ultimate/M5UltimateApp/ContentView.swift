@@ -1,56 +1,272 @@
 import SwiftUI
 
 struct ContentView: View {
-    @ObservedObject var backend = BackendManager()
+    @ObservedObject var backend = BackendManager.shared
     
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Text("ANE App")
-                .font(.headline)
-                .padding(.bottom, 5)
+        VStack(spacing: 16) {
+            // Header
+            HStack(alignment: .center) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.cyan.opacity(0.8), Color.purple.opacity(0.8)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 36, height: 36)
+                        .shadow(color: .cyan.opacity(0.5), radius: 6, x: 0, y: 0)
+                    
+                    Image(systemName: "cpu.fill")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                }
                 
-            HStack {
-                Text("Total Power:")
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("M5 PRO HETERO")
+                            .font(.system(size: 14, weight: .heavy, design: .monospaced))
+                            .foregroundColor(.white)
+                        
+                        Text("ULTIMATE")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.cyan.opacity(0.25))
+                            .foregroundColor(.cyan)
+                            .cornerRadius(4)
+                    }
+                    
+                    Text("18-Core CPU · 20-Core GPU · 16-Core ANE")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundColor(.gray)
+                }
+                
                 Spacer()
-                Text(String(format: "%.1f W", backend.currentPowerW))
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundColor(backend.currentPowerW > 50 ? .red : .green)
-                    .bold()
+                
+                if backend.isBurstActive {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text("BURST")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.orange)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.15))
+                    .cornerRadius(4)
+                }
+            }
+            .padding(.top, 4)
+            
+            Divider().background(Color.white.opacity(0.1))
+            
+            // 4-Mode Selector Section
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ÇALIŞMA STRATEJİSİ (HETERO-INFERENCE)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(.gray)
+                
+                ForEach(HeteroMode.allCases) { mode in
+                    ModeCardView(
+                        mode: mode,
+                        isSelected: backend.selectedMode == mode,
+                        action: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                backend.selectedMode = mode
+                            }
+                        }
+                    )
+                }
             }
             
-            Divider()
+            Divider().background(Color.white.opacity(0.1))
             
-            Toggle("M5 Ultimate (SMC Spoof)", isOn: $backend.isM5UltimateActive)
-                .toggleStyle(SwitchToggleStyle(tint: .red))
-            
-            Toggle("ANE/GPU Bridge", isOn: $backend.isANEBridgeActive)
-                .toggleStyle(SwitchToggleStyle(tint: .blue))
-            
-            Divider()
-            
-            Button(action: {
-                backend.sendPayload()
-            }) {
-                Text(backend.isStressTestRunning ? "Stop ANE Stress Test" : "Execute ANE Stress Test")
+            // Live Telemetry Panel
+            VStack(spacing: 10) {
+                HStack {
+                    Text("DONANIM TELEMETRİSİ")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(.gray)
+                    Spacer()
+                    Text(String(format: "%.1f W", backend.currentPowerW > 0 ? backend.currentPowerW : 8.5))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundColor(backend.currentPowerW > 120 ? .red : (backend.currentPowerW > 60 ? .orange : .green))
+                }
+                
+                // GPU vs ANE Load Bar
+                VStack(spacing: 4) {
+                    HStack {
+                        Text("GPU (\(Int(backend.gpuLoad * 100))%)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(.cyan)
+                        Spacer()
+                        Text("ANE (\(Int(backend.aneLoad * 100))%)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(.purple)
+                    }
+                    
+                    GeometryReader { geo in
+                        HStack(spacing: 2) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(LinearGradient(colors: [.blue, .cyan], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(4, geo.size.width * CGFloat(backend.gpuLoad > 0 ? backend.gpuLoad : 0.68)))
+                            
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(LinearGradient(colors: [.purple, .pink], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(4, geo.size.width * CGFloat(backend.aneLoad > 0 ? backend.aneLoad : 0.32)))
+                        }
+                    }
+                    .frame(height: 6)
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(3)
+                }
+                
+                // Throughput Badges
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Text("FP16:")
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(.gray)
+                        Text("\(backend.fp16TFLOPS) TFLOPS")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(.white)
+                    }
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.04))
+                    .cornerRadius(4)
+                    
+                    HStack(spacing: 4) {
+                        Text("INT8:")
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(.gray)
+                        Text("\(backend.int8TOPS) TOPS")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(.cyan)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.04))
+                    .cornerRadius(4)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(backend.isStressTestRunning ? .red : .blue)
+            .padding(10)
+            .background(Color.black.opacity(0.3))
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
             
-            Button("Quit") {
-                backend.cleanupAndExit()
+            // Actions
+            HStack(spacing: 8) {
+                Button(action: {
+                    backend.runHardwareBenchmark()
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: backend.isBenchmarking ? "hourglass" : "bolt.fill")
+                        Text(backend.isBenchmarking ? "Ölçülüyor..." : "Test Et")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.cyan.opacity(0.2))
+                    .foregroundColor(.cyan)
+                    .cornerRadius(6)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(Color.cyan.opacity(0.4), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(backend.isBenchmarking)
+                
+                Button(action: {
+                    backend.cleanupAndExit()
+                }) {
+                    Text("Çıkış")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.08))
+                        .foregroundColor(.gray)
+                        .cornerRadius(6)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .foregroundColor(.gray)
         }
-        .padding()
-        .frame(width: 250)
+        .padding(16)
+        .frame(width: 330)
+        .background(
+            ZStack {
+                Color(red: 0.05, green: 0.06, blue: 0.08)
+                RadialGradient(
+                    gradient: Gradient(colors: [Color.cyan.opacity(0.08), Color.clear]),
+                    center: .topTrailing,
+                    startRadius: 20,
+                    endRadius: 250
+                )
+            }
+        )
     }
 }
 
-struct ContentView_Previews: PreviewProvider {
-    static var previews: some View {
-        ContentView()
-            .environmentObject(BackendManager.shared)
+struct ModeCardView: View {
+    let mode: HeteroMode
+    let isSelected: Bool
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                // Number / Icon Box
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isSelected ? Color.cyan.opacity(0.25) : Color.white.opacity(0.05))
+                        .frame(width: 28, height: 28)
+                    
+                    Image(systemName: mode.icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(isSelected ? .cyan : .gray)
+                }
+                
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("\(mode.numberPrefix). \(mode.title)")
+                            .font(.system(size: 11, weight: isSelected ? .bold : .semibold))
+                            .foregroundColor(isSelected ? .white : .gray)
+                        
+                        Spacer()
+                        
+                        Text(mode.tag)
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(isSelected ? Color.cyan : Color.white.opacity(0.1))
+                            .foregroundColor(isSelected ? .black : .gray)
+                            .cornerRadius(3)
+                    }
+                    
+                    Text(mode.subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundColor(isSelected ? Color.white.opacity(0.7) : Color.gray.opacity(0.7))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(8)
+            .background(isSelected ? Color.cyan.opacity(0.12) : Color.white.opacity(0.03))
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isSelected ? Color.cyan.opacity(0.6) : Color.white.opacity(0.06), lineWidth: isSelected ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

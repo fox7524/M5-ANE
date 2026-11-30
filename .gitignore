@@ -16,26 +16,30 @@ build/
 .cache/
 __pycache__/
 *.pyc
+*.orig
+*.backup
 
 # 3. Third-Party Dependencies
 node_modules/
 
-# 4. Old & Heavy Folders (Do not track these giant archives)
-OLD/lmstd/
-OLD/saves/
-OLD/llama.cpp/
-OLD/mlx/
-OLD/m1n1/
-OLD/ANE-main/
-OLD/MI/
-OLD/insert_dylib/
-OLD/payloads/
+# 4. Old, Heavy & Reverse Engineering Archives (Preserved locally, not committed)
+OLD/
+OLD/**/*
+.uploads/
 
-# 5. M5 Ultimate Specific Caches
-/tmp/m5_*.log
-/tmp/m5_*.command
+# 5. M5 Ultimate Specific Temporary Files & IPC
+/tmp/m5_*
+/tmp/m5_tensor_stats
+/tmp/m5_split_ratio
+/tmp/m5_godmode_systemwide
+/tmp/m5_power_override
+/tmp/m5_ane_daemon.sock
 
-# 6. Allow committing specific binaries and apps inside our active project folders
+# 6. Allow committing active source code & tests
 !M5 Ultimate/M5UltimateApp/build/M5\ Ultimate.app/
 !M5 Ultimate/M5UltimateApp/build/M5\ Ultimate.app/**/*
 !M5 Engines/**/*.dylib
+!M5 Engines/**/*.mm
+!M5 Engines/**/*.hpp
+!M5 Engines/**/*.h
+!M5 Engines/**/*.sh
