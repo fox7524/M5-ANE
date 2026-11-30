@@ -104,8 +104,10 @@ void SMCPowerObserver::evaluate_power_state(uint32_t gpu_mw, uint32_t ane_mw, ui
 }
 
 void SMCPowerObserver::telemetry_thread_loop() {
+    uint32_t loop_counter = 0;
     while (m_running.load()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        loop_counter++;
         
         // Check for test override file or simulated power state
         FILE *f = fopen("/tmp/m5_power_override", "r");
@@ -115,6 +117,19 @@ void SMCPowerObserver::telemetry_thread_loop() {
                 evaluate_power_state(gpu, ane, total);
             }
             fclose(f);
+        }
+
+        // Export live telemetry every 100ms for UI / MenuBar App
+        if (loop_counter % 5 == 0) {
+            FILE *out = fopen("/tmp/m5_power_telemetry", "w");
+            if (out) {
+                fprintf(out, "%.2f,%.2f,%.2f,%d\n",
+                    (double)m_total_pkg_mw.load() / 1000.0,
+                    (double)m_gpu_mw.load() / 1000.0,
+                    (double)m_ane_mw.load() / 1000.0,
+                    m_burst_active.load() ? 1 : 0);
+                fclose(out);
+            }
         }
     }
 }
