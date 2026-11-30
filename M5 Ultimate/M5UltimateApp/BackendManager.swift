@@ -66,6 +66,22 @@ public class BackendManager: ObservableObject {
         }
     }
     
+    @Published public var isMaxCoolingActive: Bool = false {
+        didSet {
+            UserDefaults.standard.set(isMaxCoolingActive, forKey: "m5_max_cooling_active")
+            M5UltimateWrapper.setMaxCooling(isMaxCoolingActive)
+        }
+    }
+    
+    @Published public var isHighPowerShieldActive: Bool = false {
+        didSet {
+            UserDefaults.standard.set(isHighPowerShieldActive, forKey: "m5_high_power_shield_active")
+            M5UltimateWrapper.setHighPowerShield(isHighPowerShieldActive)
+        }
+    }
+    
+    @Published public var currentFanRPM: Float = 0.0
+
     @Published public var isM5UltimateActive: Bool = false {
         didSet {
             if isM5UltimateActive {
@@ -107,6 +123,17 @@ public class BackendManager: ObservableObject {
             self.selectedMode = .safeHybrid
         }
         writeModeToDisk(self.selectedMode)
+        
+        self.isMaxCoolingActive = UserDefaults.standard.bool(forKey: "m5_max_cooling_active")
+        if self.isMaxCoolingActive {
+            M5UltimateWrapper.setMaxCooling(true)
+        }
+        
+        self.isHighPowerShieldActive = UserDefaults.standard.bool(forKey: "m5_high_power_shield_active")
+        if self.isHighPowerShieldActive {
+            M5UltimateWrapper.setHighPowerShield(true)
+        }
+
         startTelemetryLoop()
     }
     
@@ -153,6 +180,12 @@ public class BackendManager: ObservableObject {
                     }
                 }
             }
+        }
+
+        // 3. Poll Fan RPM
+        let rpm = M5UltimateWrapper.getFanRPM()
+        DispatchQueue.main.async {
+            self.currentFanRPM = rpm
         }
     }
     

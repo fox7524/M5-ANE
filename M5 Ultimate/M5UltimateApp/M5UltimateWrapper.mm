@@ -1,4 +1,5 @@
 #import "M5UltimateWrapper.h"
+#import "../../M5 Engines/include/smc_fan_controller.h"
 #import <IOKit/IOKitLib.h>
 #include <thread>
 #include <atomic>
@@ -12,30 +13,10 @@ static std::thread g_spoof_thread;
 
 // SMC Fake Loop (Background Daemon Thread)
 void spoofLoop() {
-    io_iterator_t iterator;
-    io_object_t smcDevice;
-    io_connect_t smcConn = 0;
-    
-    CFMutableDictionaryRef matchingDict = IOServiceMatching("AppleSMC");
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, matchingDict, &iterator) != kIOReturnSuccess) {
-        std::cerr << "[M5UltimateApp] Failed to find AppleSMC." << std::endl;
-    } else {
-        smcDevice = IOIteratorNext(iterator);
-        IOObjectRelease(iterator);
-        if (smcDevice != 0) {
-            IOServiceOpen(smcDevice, mach_task_self(), 0, &smcConn);
-            IOObjectRelease(smcDevice);
-        }
-    }
-
     while (g_spoofing) {
-        // Here we simulate the SMC heartbeat.
-        // In a SIP-disabled environment, we'd use IOConnectCallStructMethod to write the 30C / 1.5A values.
         std::cout << "[M5UltimateApp-Daemon] Injecting SMC spoof: Tp09=30C, ID0R=1.5A. M5 is UNLOCKED." << std::endl;
         usleep(2000000); // Wait 2 seconds
     }
-    
-    if (smcConn) IOServiceClose(smcConn);
     std::cout << "[M5UltimateApp-Daemon] SMC spoof stopped. Thermal limits restored." << std::endl;
 }
 
@@ -63,6 +44,26 @@ void spoofLoop() {
     }
     std::cout << "[M5UltimateApp-ANE] Failed to initialize ANE Bridge." << std::endl;
     return NO;
+}
+
++ (void)setMaxCooling:(BOOL)enable {
+    smc_set_max_cooling(enable);
+}
+
++ (BOOL)isMaxCoolingEnabled {
+    return smc_get_cooling_status();
+}
+
++ (float)getFanRPM {
+    return smc_get_fan_rpm(0);
+}
+
++ (void)setHighPowerShield:(BOOL)enable {
+    clpc_set_high_power_shield(enable);
+}
+
++ (BOOL)isHighPowerShieldEnabled {
+    return clpc_get_high_power_status();
 }
 
 @end

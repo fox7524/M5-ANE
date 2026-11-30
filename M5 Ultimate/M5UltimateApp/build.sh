@@ -86,9 +86,10 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# 1. Compile Objective-C++ Wrapper
-echo "[*] Compiling C++ Backend Wrapper..."
-clang++ -c -std=c++11 -ObjC++ M5UltimateWrapper.mm -o M5UltimateWrapper.o -I/System/Library/Frameworks/IOKit.framework/Headers
+# 1. Compile Hardware Controllers & Objective-C++ Wrapper
+echo "[*] Compiling SMC Fan Controller & C++ Backend Wrapper..."
+clang++ -c -std=c++20 -O3 -fobjc-arc "../../M5 Engines/src/smc_fan_controller.mm" -o smc_fan_controller.o -I"../../M5 Engines/include"
+clang++ -c -std=c++20 -O3 -fobjc-arc M5UltimateWrapper.mm -o M5UltimateWrapper.o -I"../../M5 Engines/include"
 
 # 2. Compile ane_bridge directly into our app instead of using dylib
 echo "[*] Compiling ANE Bridge..."
@@ -98,7 +99,7 @@ clang -c -O2 -fobjc-arc -I../UltimateLLMStudio ../UltimateLLMStudio/ane_bridge.m
 echo "[*] Compiling Swift UI and Linking..."
 swiftc App.swift ContentView.swift BackendManager.swift \
     -import-objc-header M5Ultimate-Bridging-Header.h \
-    M5UltimateWrapper.o ane_bridge.o \
+    M5UltimateWrapper.o smc_fan_controller.o ane_bridge.o \
     -lc++ \
     -framework IOKit -framework Foundation -framework SwiftUI -framework AppKit -framework IOSurface \
     -o "$MACOS_DIR/$APP_NAME"

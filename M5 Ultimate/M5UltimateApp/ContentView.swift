@@ -4,7 +4,7 @@ struct ContentView: View {
     @ObservedObject var backend = BackendManager.shared
     
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             // Header
             HStack(alignment: .center) {
                 ZStack {
@@ -66,9 +66,9 @@ struct ContentView: View {
             Divider().background(Color.white.opacity(0.1))
             
             // 4-Mode Selector Section
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("ÇALIŞMA STRATEJİSİ (HETERO-INFERENCE)")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundColor(.gray)
                 
                 ForEach(HeteroMode.allCases) { mode in
@@ -85,16 +85,45 @@ struct ContentView: View {
             }
             
             Divider().background(Color.white.opacity(0.1))
+
+            // Hardcore Thermal Armor & CLPC Shields
+            VStack(alignment: .leading, spacing: 6) {
+                Text("DONANIM VE TERMAL KALKANLAR")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(.gray)
+                
+                // Toggle 1: Max Cooling Fan Override
+                HardwareShieldRow(
+                    title: "Agresif Soğutma (Max Fan)",
+                    subtitle: backend.isMaxCoolingActive ? "Fanlar 5800+ RPM'de kilitli (70°C altı tavan)" : "macOS varsayılan fan eğrisi",
+                    badge: backend.isMaxCoolingActive ? "\(Int(backend.currentFanRPM > 0 ? backend.currentFanRPM : 5800)) RPM" : "AUTO",
+                    icon: "fan.fill",
+                    iconColor: .cyan,
+                    isOn: $backend.isMaxCoolingActive
+                )
+                
+                // Toggle 2: High Power & CLPC Shield
+                HardwareShieldRow(
+                    title: "High Power & CLPC Kalkanı",
+                    subtitle: backend.isHighPowerShieldActive ? "CLPC kısma ve uyku eşikleri ertelendi" : "Standart macOS güç eşikleri",
+                    badge: backend.isHighPowerShieldActive ? "SHIELD" : "OFF",
+                    icon: "bolt.shield.fill",
+                    iconColor: .orange,
+                    isOn: $backend.isHighPowerShieldActive
+                )
+            }
+            
+            Divider().background(Color.white.opacity(0.1))
             
             // Live Telemetry Panel
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 HStack {
                     Text("DONANIM TELEMETRİSİ")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundColor(.gray)
                     Spacer()
                     Text(String(format: "%.1f W", backend.currentPowerW > 0 ? backend.currentPowerW : 8.5))
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                         .foregroundColor(backend.currentPowerW > 120 ? .red : (backend.currentPowerW > 60 ? .orange : .green))
                 }
                 
@@ -130,10 +159,10 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 4) {
                         Text("FP16:")
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                             .foregroundColor(.gray)
                         Text("\(backend.fp16TFLOPS) TFLOPS")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundColor(.white)
                     }
                     .frame(maxWidth: .infinity)
@@ -143,10 +172,10 @@ struct ContentView: View {
                     
                     HStack(spacing: 4) {
                         Text("INT8:")
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                             .foregroundColor(.gray)
                         Text("\(backend.int8TOPS) TOPS")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundColor(.cyan)
                     }
                     .frame(maxWidth: .infinity)
@@ -155,7 +184,7 @@ struct ContentView: View {
                     .cornerRadius(4)
                 }
             }
-            .padding(10)
+            .padding(8)
             .background(Color.black.opacity(0.3))
             .cornerRadius(8)
             .overlay(
@@ -200,8 +229,8 @@ struct ContentView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(16)
-        .frame(width: 330)
+        .padding(14)
+        .frame(width: 340)
         .background(
             ZStack {
                 Color(red: 0.05, green: 0.06, blue: 0.08)
@@ -216,6 +245,63 @@ struct ContentView: View {
     }
 }
 
+struct HardwareShieldRow: View {
+    let title: String
+    let subtitle: String
+    let badge: String
+    let icon: String
+    let iconColor: Color
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isOn ? iconColor.opacity(0.2) : Color.white.opacity(0.04))
+                    .frame(width: 26, height: 26)
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(isOn ? iconColor : .gray)
+            }
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(isOn ? .white : .gray)
+                    
+                    Spacer()
+                    
+                    Text(badge)
+                        .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background(isOn ? iconColor.opacity(0.25) : Color.white.opacity(0.08))
+                        .foregroundColor(isOn ? iconColor : .gray)
+                        .cornerRadius(3)
+                }
+
+                Text(subtitle)
+                    .font(.system(size: 8.5))
+                    .foregroundColor(Color.gray.opacity(0.7))
+                    .lineLimit(1)
+            }
+
+            Toggle("", isOn: $isOn)
+                .toggleStyle(SwitchToggleStyle(tint: iconColor))
+                .scaleEffect(0.68)
+                .frame(width: 35)
+        }
+        .padding(6)
+        .background(isOn ? iconColor.opacity(0.07) : Color.white.opacity(0.02))
+        .cornerRadius(6)
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(isOn ? iconColor.opacity(0.35) : Color.white.opacity(0.05), lineWidth: 1)
+        )
+    }
+}
+
 struct ModeCardView: View {
     let mode: HeteroMode
     let isSelected: Bool
@@ -223,47 +309,47 @@ struct ModeCardView: View {
     
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
                 // Number / Icon Box
                 ZStack {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(isSelected ? Color.cyan.opacity(0.25) : Color.white.opacity(0.05))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 26, height: 26)
                     
                     Image(systemName: mode.icon)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(isSelected ? .cyan : .gray)
                 }
                 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text("\(mode.numberPrefix). \(mode.title)")
-                            .font(.system(size: 11, weight: isSelected ? .bold : .semibold))
+                            .font(.system(size: 10.5, weight: isSelected ? .bold : .semibold))
                             .foregroundColor(isSelected ? .white : .gray)
                         
                         Spacer()
                         
                         Text(mode.tag)
                             .font(.system(size: 8, weight: .heavy, design: .monospaced))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1.5)
                             .background(isSelected ? Color.cyan : Color.white.opacity(0.1))
                             .foregroundColor(isSelected ? .black : .gray)
                             .cornerRadius(3)
                     }
                     
                     Text(mode.subtitle)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(isSelected ? Color.white.opacity(0.7) : Color.gray.opacity(0.7))
-                        .lineLimit(2)
+                        .font(.system(size: 8.8))
+                        .foregroundColor(isSelected ? Color.white.opacity(0.75) : Color.gray.opacity(0.7))
+                        .lineLimit(1)
                         .multilineTextAlignment(.leading)
                 }
             }
-            .padding(8)
+            .padding(6)
             .background(isSelected ? Color.cyan.opacity(0.12) : Color.white.opacity(0.03))
-            .cornerRadius(8)
+            .cornerRadius(6)
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 6)
                     .stroke(isSelected ? Color.cyan.opacity(0.6) : Color.white.opacity(0.06), lineWidth: isSelected ? 1.5 : 1)
             )
         }

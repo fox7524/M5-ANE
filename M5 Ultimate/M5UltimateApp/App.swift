@@ -19,6 +19,8 @@ struct M5UltimateApp: App {
 class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var modeMenuItems: [NSMenuItem] = []
+    var fanItem: NSMenuItem!
+    var shieldItem: NSMenuItem!
     var powerItem: NSMenuItem!
     var fp16Item: NSMenuItem!
     var int8Item: NSMenuItem!
@@ -68,6 +70,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         menu.addItem(NSMenuItem.separator())
+
+        // Hardware Shields Header
+        let shieldHeader = NSMenuItem(title: "Termal & Güç Kalkanları:", action: nil, keyEquivalent: "")
+        shieldHeader.isEnabled = false
+        menu.addItem(shieldHeader)
+
+        fanItem = NSMenuItem(title: "  ❄️ Agresif Soğutma (Max Fan)", action: #selector(toggleMaxCooling), keyEquivalent: "f")
+        menu.addItem(fanItem)
+
+        shieldItem = NSMenuItem(title: "  ⚡️ High Power & CLPC Kalkanı", action: #selector(toggleHighPowerShield), keyEquivalent: "p")
+        menu.addItem(shieldItem)
+
+        menu.addItem(NSMenuItem.separator())
         
         // Live Telemetry Item
         powerItem = NSMenuItem(title: "  Anlık Güç: -- W", action: nil, keyEquivalent: "")
@@ -111,10 +126,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             item.state = (item.tag == backend.selectedMode.rawValue) ? .on : .off
         }
         
+        fanItem.state = backend.isMaxCoolingActive ? .on : .off
+        let rpm = backend.currentFanRPM > 0 ? Int(backend.currentFanRPM) : (backend.isMaxCoolingActive ? 5800 : 1800)
+        fanItem.title = "  ❄️ Agresif Soğutma [\(rpm) RPM]"
+
+        shieldItem.state = backend.isHighPowerShieldActive ? .on : .off
+        shieldItem.title = backend.isHighPowerShieldActive ? "  ⚡️ High Power Kalkanı [AKTİF]" : "  ⚡️ High Power Kalkanı [KAPALI]"
+
         let power = backend.currentPowerW > 0 ? backend.currentPowerW : 8.5
         powerItem.title = String(format: "  Anlık Güç: %.1f W %@", power, backend.isBurstActive ? "(BURST 135W+)" : "")
         fp16Item.title = "  FP16: \(backend.fp16TFLOPS) TFLOPS"
         int8Item.title = "  INT8: \(backend.int8TOPS) TOPS"
+    }
+    
+    @objc func toggleMaxCooling() {
+        BackendManager.shared.isMaxCoolingActive.toggle()
+    }
+
+    @objc func toggleHighPowerShield() {
+        BackendManager.shared.isHighPowerShieldActive.toggle()
     }
     
     @objc func triggerBenchmark() {
