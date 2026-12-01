@@ -57,6 +57,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             self?.updateMenuBarTitle()
         }
+
+        // 5. Hidden Easter Egg: bare "E" key while popover is open
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, self.popover.isShown else { return event }
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if mods.isEmpty, event.charactersIgnoringModifiers?.lowercased() == "e" {
+                self.revealEasterEgg()
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func revealEasterEgg() {
+        guard let button = statusItem.button else { return }
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .black)
+        button.attributedTitle = NSAttributedString(string: "E ⚡︎ ESŞ", attributes: [
+            .font: font,
+            .foregroundColor: NSColor.systemPink
+        ])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            self?.updateMenuBarTitle()
+        }
     }
 
     private func updateMenuBarTitle() {

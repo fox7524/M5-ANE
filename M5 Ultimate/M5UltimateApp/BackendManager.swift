@@ -220,12 +220,12 @@ public class BackendManager: ObservableObject {
         checkServerStatus()
         checkLMStudioInjectionStatus()
 
-        // 5. Read In-Memory POSIX Telemetry (/m5_telemetry_shm)
-        let shmFd = shm_open("/m5_telemetry_shm", O_RDONLY, 0666)
-        if shmFd >= 0 {
+        // 5. Read In-Memory Telemetry Bridge (/tmp/m5_telemetry.dat)
+        let telemetryFd = open("/tmp/m5_telemetry.dat", O_RDONLY)
+        if telemetryFd >= 0 {
             var statBuf = stat()
-            if fstat(shmFd, &statBuf) == 0 && statBuf.st_size >= 40 {
-                let addr = mmap(nil, Int(statBuf.st_size), PROT_READ, MAP_SHARED, shmFd, 0)
+            if fstat(telemetryFd, &statBuf) == 0 && statBuf.st_size >= 44 {
+                let addr = mmap(nil, Int(statBuf.st_size), PROT_READ, MAP_SHARED, telemetryFd, 0)
                 if addr != MAP_FAILED {
                     let magic = addr!.load(fromByteOffset: 0, as: UInt32.self)
                     if magic == 0x4D355445 {
@@ -241,7 +241,7 @@ public class BackendManager: ObservableObject {
                     munmap(addr, Int(statBuf.st_size))
                 }
             }
-            close(shmFd)
+            close(telemetryFd)
         }
     }
 

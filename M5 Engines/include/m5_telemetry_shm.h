@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define M5_SHM_NAME "/m5_telemetry_shm"
+#define M5_SHM_NAME "/tmp/m5_telemetry.dat"
 #define M5_SHM_MAGIC 0x4D355445 // "M5TE"
 
 #pragma pack(push, 8)

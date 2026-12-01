@@ -30,7 +30,7 @@
 static m5_telemetry_shm_t *g_shm_telemetry = nullptr;
 
 static void init_shm_telemetry() {
-    int fd = shm_open(M5_SHM_NAME, O_CREAT | O_RDWR, 0666);
+    int fd = open(M5_SHM_NAME, O_CREAT | O_RDWR, 0666);
     if (fd >= 0) {
         ftruncate(fd, sizeof(m5_telemetry_shm_t));
         void *addr = mmap(NULL, sizeof(m5_telemetry_shm_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -202,6 +202,76 @@ void m5_dispatchThreads(id self, SEL _cmd, MTLSize threadsPerGrid, MTLSize threa
 }
 
 // ------------------------------------------------------------------------------
+// RUNTIME METAL CLASS DISCOVERY
+// Apple M5 Pro: device = AGXG17SDevice, compute encoder = AGXG17XFamilyComputeContext
+// ------------------------------------------------------------------------------
+static Class m5_discover_device_class() {
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    if (dev) {
+        const char *n = object_getClassName(dev);
+        if (n) {
+            Class c = objc_getClass(n);
+            if (c) return c;
+        }
+    }
+    const char *candidates[] = {
+        "AGXG17SDevice", "AGXG17CDevice", "AGXG17XFamilyDevice",
+        "AGXG16SDevice", "AGXG15SDevice", "AGXDevice", "MTLIGAccelDevice"
+    };
+    for (const char *name : candidates) {
+        Class c = objc_getClass(name);
+        if (c) return c;
+    }
+    return Nil;
+}
+
+static Class m5_discover_encoder_class() {
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    if (dev) {
+        id<MTLCommandQueue> q = [dev newCommandQueue];
+        if (q) {
+            id<MTLCommandBuffer> cb = [q commandBuffer];
+            if (cb) {
+                id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                if (enc) {
+                    const char *n = object_getClassName(enc);
+                    Class c = n ? objc_getClass(n) : Nil;
+                    [enc endEncoding];
+                    if (c) return c;
+                }
+            }
+        }
+    }
+    const char *candidates[] = {
+        "AGXG17XFamilyComputeContext", "AGXG17XFamilyComputeContext_mtlnext",
+        "AGXG16XFamilyComputeContext", "AGXComputeCommandEncoder", "MTLIGAccelComputeCommandEncoder"
+    };
+    for (const char *name : candidates) {
+        Class c = objc_getClass(name);
+        if (c) return c;
+    }
+    return Nil;
+}
+
+static bool m5_install_hook(Class cls, SEL sel, IMP newImp, IMP *origOut, const char *label) {
+    if (!cls) return false;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) {
+        std::cout << "[-] Method not found: " << label << std::endl;
+        return false;
+    }
+    IMP orig = method_getImplementation(m);
+    *origOut = orig;
+    if (class_addMethod(cls, sel, newImp, method_getTypeEncoding(m))) {
+        // Override added on the concrete class; original lives on the superclass
+    } else {
+        method_setImplementation(m, newImp);
+    }
+    std::cout << "[+] Hooked: " << label << "  (" << class_getName(cls) << ")" << std::endl;
+    return true;
+}
+
+// ------------------------------------------------------------------------------
 // INITIALIZATION AND METHOD HOOKS
 // ------------------------------------------------------------------------------
 __attribute__((constructor))
@@ -209,42 +279,39 @@ static void M5GodModeInterceptorInit() {
     std::cout << "====================================================================" << std::endl;
     std::cout << "⚡️ M5 ULTIMATE HETEROGENEOUS ZERO-COPY INTERCEPTOR LOADED" << std::endl;
     std::cout << "Architecture: Smart Threshold Router (M<32 GPU Pass-Through, M>=32 Prefill Split)" << std::endl;
+    std::cout << "Build sig: E :: ESŞ" << std::endl;
     std::cout << "====================================================================" << std::endl;
 
     // Start background SMC power observer (10ms sampling)
     m5::SMCPowerObserver::instance().start();
 
-    // Hook MTLDevice newBufferWithLength:options:
-    Class deviceClass = NSClassFromString(@"MTLIGAccelDevice");
-    if (!deviceClass) deviceClass = NSClassFromString(@"AGXDevice");
-
+    // Hook MTLDevice newBufferWithLength:options: (runtime-discovered class)
+    Class deviceClass = m5_discover_device_class();
     if (deviceClass) {
-        Method m1 = class_getInstanceMethod(deviceClass, @selector(newBufferWithLength:options:));
-        if (m1) {
-            orig_newBufferWithLength = (MTLNewBufferFunc)method_getImplementation(m1);
-            method_setImplementation(m1, (IMP)m5_newBufferWithLength);
-            std::cout << "[+] Hooked: MTLDevice newBufferWithLength:options: (64-byte aligned IOSurface)" << std::endl;
-        }
+        m5_install_hook(deviceClass,
+                        @selector(newBufferWithLength:options:),
+                        (IMP)m5_newBufferWithLength,
+                        (IMP*)&orig_newBufferWithLength,
+                        "MTLDevice newBufferWithLength:options:");
+    } else {
+        std::cout << "[-] Could not discover MTLDevice class - buffer hook skipped" << std::endl;
     }
 
-    // Hook MTLComputeCommandEncoder dispatchThreadgroups and dispatchThreads
-    Class encoderClass = NSClassFromString(@"MTLIGAccelComputeCommandEncoder");
-    if (!encoderClass) encoderClass = NSClassFromString(@"AGXComputeCommandEncoder");
-
+    // Hook MTLComputeCommandEncoder dispatchThreadgroups / dispatchThreads (runtime-discovered class)
+    Class encoderClass = m5_discover_encoder_class();
     if (encoderClass) {
-        Method m_tg = class_getInstanceMethod(encoderClass, @selector(dispatchThreadgroups:threadsPerThreadgroup:));
-        if (m_tg) {
-            orig_dispatchThreadgroups = (MTLDispatchThreadgroupsFunc)method_getImplementation(m_tg);
-            method_setImplementation(m_tg, (IMP)m5_dispatchThreadgroups);
-            std::cout << "[+] Hooked: dispatchThreadgroups:threadsPerThreadgroup:" << std::endl;
-        }
-
-        Method m_th = class_getInstanceMethod(encoderClass, @selector(dispatchThreads:threadsPerThreadgroup:));
-        if (m_th) {
-            orig_dispatchThreads = (MTLDispatchThreadsFunc)method_getImplementation(m_th);
-            method_setImplementation(m_th, (IMP)m5_dispatchThreads);
-            std::cout << "[+] Hooked: dispatchThreads:threadsPerThreadgroup:" << std::endl;
-        }
+        m5_install_hook(encoderClass,
+                        @selector(dispatchThreadgroups:threadsPerThreadgroup:),
+                        (IMP)m5_dispatchThreadgroups,
+                        (IMP*)&orig_dispatchThreadgroups,
+                        "dispatchThreadgroups:threadsPerThreadgroup:");
+        m5_install_hook(encoderClass,
+                        @selector(dispatchThreads:threadsPerThreadgroup:),
+                        (IMP)m5_dispatchThreads,
+                        (IMP*)&orig_dispatchThreads,
+                        "dispatchThreads:threadsPerThreadgroup:");
+    } else {
+        std::cout << "[-] Could not discover Metal encoder class - dispatch hook skipped" << std::endl;
     }
 
     init_shm_telemetry();
