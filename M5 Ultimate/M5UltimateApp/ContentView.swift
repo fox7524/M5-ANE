@@ -18,7 +18,15 @@ struct ContentView: View {
                 
                 Spacer()
                 
-                if backend.isBurstActive {
+                if backend.isEvaluating && backend.liveTPS > 0 {
+                    Text(String(format: "⚡︎ %.1f t/s", backend.liveTPS))
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background(Color.green.opacity(0.2))
+                        .foregroundColor(.green)
+                        .cornerRadius(2)
+                } else if backend.isBurstActive {
                     Text("BURST 135W")
                         .font(.system(size: 8, weight: .heavy, design: .monospaced))
                         .padding(.horizontal, 4)

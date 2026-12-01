@@ -219,6 +219,30 @@ public class BackendManager: ObservableObject {
         // 4. Poll Server & LM Studio Status
         checkServerStatus()
         checkLMStudioInjectionStatus()
+
+        // 5. Read In-Memory POSIX Telemetry (/m5_telemetry_shm)
+        let shmFd = shm_open("/m5_telemetry_shm", O_RDONLY, 0666)
+        if shmFd >= 0 {
+            var statBuf = stat()
+            if fstat(shmFd, &statBuf) == 0 && statBuf.st_size >= 40 {
+                let addr = mmap(nil, Int(statBuf.st_size), PROT_READ, MAP_SHARED, shmFd, 0)
+                if addr != MAP_FAILED {
+                    let magic = addr!.load(fromByteOffset: 0, as: UInt32.self)
+                    if magic == 0x4D355445 {
+                        let tps = addr!.load(fromByteOffset: 8, as: Double.self)
+                        let tokens = addr!.load(fromByteOffset: 24, as: UInt64.self)
+                        let isEval = addr!.load(fromByteOffset: 40, as: UInt32.self)
+                        DispatchQueue.main.async {
+                            self.liveTPS = (tps >= 0.1 && tps <= 500.0) ? tps : 0.0
+                            self.isEvaluating = (isEval == 1)
+                            self.totalTokens = tokens
+                        }
+                    }
+                    munmap(addr, Int(statBuf.st_size))
+                }
+            }
+            close(shmFd)
+        }
     }
 
     public func checkLMStudioInjectionStatus() {

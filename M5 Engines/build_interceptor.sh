@@ -18,6 +18,7 @@ clang++ -O3 -dynamiclib -std=c++20 -fobjc-arc \
     "m5_godmode_interceptor.mm" \
     "src/AdaptiveHeteroScheduler.mm" \
     "src/smc_power_observer.mm" \
+    "src/m5_mlock.mm" \
     -o "m5_godmode_interceptor.dylib"
 
 echo "[+] Successfully built: M5 Engines/m5_godmode_interceptor.dylib"

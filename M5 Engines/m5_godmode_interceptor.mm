@@ -25,6 +25,7 @@
 #include "AdaptiveHeteroScheduler.hpp"
 #include "smc_power_observer.h"
 #include "m5_telemetry_shm.h"
+#include "m5_mlock.h"
 
 static m5_telemetry_shm_t *g_shm_telemetry = nullptr;
 
@@ -247,4 +248,5 @@ static void M5GodModeInterceptorInit() {
     }
 
     init_shm_telemetry();
+    m5_lock_process_memory();
 }

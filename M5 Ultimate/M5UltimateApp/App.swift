@@ -52,6 +52,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 pop.performClose(nil)
             }
         }
+
+        // 4. Start HUD Update Timer for Menu Bar
+        Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+            self?.updateMenuBarTitle()
+        }
+    }
+
+    private func updateMenuBarTitle() {
+        guard let button = statusItem.button else { return }
+        let bm = BackendManager.shared
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .black)
+        
+        var title = "⚡︎M5"
+        var color = NSColor.systemCyan
+        
+        if bm.isEvaluating && bm.liveTPS > 0.0 {
+            title = String(format: "⚡︎M5 [%.1f t/s]", bm.liveTPS)
+            color = NSColor.systemGreen
+        }
+        
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: color
+        ]
+        button.attributedTitle = NSAttributedString(string: title, attributes: attributes)
     }
 
     @objc func togglePopover(_ sender: AnyObject?) {
