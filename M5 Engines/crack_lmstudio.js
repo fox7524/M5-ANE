@@ -153,12 +153,17 @@ function deployPayloads() {
     console.log("[*] Finding backends and injecting payloads...");
     const userHome = process.env.REAL_HOME || process.env.HOME || process.env.USERPROFILE;
     
-    // Process llama-server
-    const llamaBackends = path.join(userHome, '.cache/lm-studio/extensions/backends');
-    if (fs.existsSync(llamaBackends)) {
-        const dirs = fs.readdirSync(llamaBackends);
+    // Process llama-server in both ~/.lmstudio and ~/.cache/lm-studio
+    const backendRoots = [
+        path.join(userHome, '.lmstudio/extensions/backends'),
+        path.join(userHome, '.cache/lm-studio/extensions/backends')
+    ];
+    
+    for (const bRoot of backendRoots) {
+        if (!fs.existsSync(bRoot)) continue;
+        const dirs = fs.readdirSync(bRoot);
         for (const d of dirs) {
-            const llamaServer = path.join(llamaBackends, d, 'llama-server');
+            const llamaServer = path.join(bRoot, d, 'llama-server');
             if (fs.existsSync(llamaServer) || fs.existsSync(llamaServer + '.orig')) {
                 processBinary(llamaServer, true);
             }
@@ -217,10 +222,15 @@ if (process.argv.includes('--revert')) {
     
     const userHome = process.env.REAL_HOME || process.env.HOME || process.env.USERPROFILE;
     
-    const llamaBackends = path.join(userHome, '.cache/lm-studio/extensions/backends');
-    if (fs.existsSync(llamaBackends)) {
-        fs.readdirSync(llamaBackends).forEach(d => {
-            revertBinary(path.join(llamaBackends, d, 'llama-server'));
+    const backendRoots = [
+        path.join(userHome, '.lmstudio/extensions/backends'),
+        path.join(userHome, '.cache/lm-studio/extensions/backends')
+    ];
+    
+    for (const bRoot of backendRoots) {
+        if (!fs.existsSync(bRoot)) continue;
+        fs.readdirSync(bRoot).forEach(d => {
+            revertBinary(path.join(bRoot, d, 'llama-server'));
         });
     }
     
