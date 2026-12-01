@@ -206,11 +206,15 @@ public class BackendManager: ObservableObject {
 
     public func checkLMStudioInjectionStatus() {
         let home = NSHomeDirectory()
-        let backendsPath = "\(home)/.cache/lm-studio/extensions/backends"
+        let candidatePaths = [
+            "\(home)/.lmstudio/extensions/backends",
+            "\(home)/.cache/lm-studio/extensions/backends"
+        ]
         let fm = FileManager.default
         
         var injected = false
-        if let subdirs = try? fm.contentsOfDirectory(atPath: backendsPath) {
+        for backendsPath in candidatePaths {
+            guard let subdirs = try? fm.contentsOfDirectory(atPath: backendsPath) else { continue }
             for dir in subdirs {
                 let patchedPath = "\(backendsPath)/\(dir)/llama-server.patched"
                 let origPath = "\(backendsPath)/\(dir)/llama-server.orig"
@@ -219,6 +223,7 @@ public class BackendManager: ObservableObject {
                     break
                 }
             }
+            if injected { break }
         }
         
         DispatchQueue.main.async {
@@ -235,10 +240,10 @@ public class BackendManager: ObservableObject {
         
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/local/bin/node")
-            if !FileManager.default.fileExists(atPath: "/usr/local/bin/node") {
-                p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
-            }
+            let nodeBin = FileManager.default.fileExists(atPath: "/opt/homebrew/bin/node") 
+                ? "/opt/homebrew/bin/node" 
+                : "/usr/local/bin/node"
+            p.executableURL = URL(fileURLWithPath: nodeBin)
             p.arguments = revert ? [scriptPath, "--revert"] : [scriptPath]
             p.currentDirectoryURL = URL(fileURLWithPath: "/Users/fox/Documents/PROJECTS/M5/M5 Engines")
             
