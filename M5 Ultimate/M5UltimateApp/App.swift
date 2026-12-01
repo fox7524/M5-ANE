@@ -26,7 +26,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let title = "⚡︎M5"
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.systemCyan
+                .foregroundColor: NSColor(srgbRed: 0.0, green: 0.88, blue: 0.95, alpha: 1.0)
             ]
             button.attributedTitle = NSAttributedString(string: title, attributes: attributes)
             button.target = self
@@ -84,20 +84,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateMenuBarTitle() {
         guard let button = statusItem.button else { return }
-        let bm = BackendManager.shared
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .black)
-        
-        var title = "⚡︎M5"
-        var color = NSColor.systemCyan
-        
-        if bm.isEvaluating && bm.liveTPS > 0.0 {
-            title = String(format: "⚡︎M5 [%.1f t/s]", bm.liveTPS)
-            color = NSColor.systemGreen
-        }
-        
+        let title = "⚡︎M5"
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
-            .foregroundColor: color
+            .foregroundColor: NSColor(srgbRed: 0.0, green: 0.88, blue: 0.95, alpha: 1.0)
         ]
         button.attributedTitle = NSAttributedString(string: title, attributes: attributes)
     }
