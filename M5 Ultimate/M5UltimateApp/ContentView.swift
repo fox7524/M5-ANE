@@ -114,6 +114,64 @@ struct ContentView: View {
             }
             
             Divider().background(Color.white.opacity(0.1))
+
+            // M5 Native Hetero Server (LM Studio / OpenAI API Bridge)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("HETERO MOTORU (API SERVER)")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(.gray)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(backend.isServerRunning ? Color.green : Color.red.opacity(0.7))
+                            .frame(width: 6, height: 6)
+                        Text(backend.isServerRunning ? "ONLINE :\(backend.serverPort)" : "OFFLINE")
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(backend.isServerRunning ? .green : .gray)
+                    }
+                }
+                
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(backend.isServerRunning ? "127.0.0.1:\(backend.serverPort) (OpenAI Uyumlu)" : "Sunucu Durduruldu")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(backend.isServerRunning ? .white : .gray)
+                        
+                        Text(backend.isServerRunning ? "Model: \(backend.activeModelName)" : "LM Studio veya API için başlatın")
+                            .font(.system(size: 8.5))
+                            .foregroundColor(Color.gray.opacity(0.8))
+                            .lineLimit(1)
+                    }
+                    
+                    Spacer()
+                    
+                    Button(action: {
+                        backend.toggleM5Server()
+                    }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: backend.isServerRunning ? "stop.fill" : "play.fill")
+                            Text(backend.isServerRunning ? "Durdur" : "Başlat")
+                        }
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(backend.isServerRunning ? Color.red.opacity(0.25) : Color.green.opacity(0.25))
+                        .foregroundColor(backend.isServerRunning ? .red : .green)
+                        .cornerRadius(5)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .stroke(backend.isServerRunning ? Color.red.opacity(0.5) : Color.green.opacity(0.5), lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(7)
+                .background(Color.white.opacity(0.03))
+                .cornerRadius(6)
+            }
+            
+            Divider().background(Color.white.opacity(0.1))
             
             // Live Telemetry Panel
             VStack(spacing: 8) {
