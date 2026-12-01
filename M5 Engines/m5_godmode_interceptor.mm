@@ -95,31 +95,28 @@ void m5_dispatchThreadgroups(id self, SEL _cmd, MTLSize threadgroupsPerGrid, MTL
         return;
     }
 
-    // RULE 2: Prefill ($M >= 32) -> Dynamic Token-Splitting via AdaptiveHeteroScheduler
+    // RULE 2: Prefill ($M >= 32) -> Check mode and prevent silent data discard
     g_prefill_splits.fetch_add(1, std::memory_order_relaxed);
     auto& sched = m5::AdaptiveHeteroScheduler::instance();
     auto split = sched.calculate_token_split(M);
     size_t gpu_tokens = split.first;
     size_t ane_tokens = split.second;
 
-    if (ane_tokens == 0 || gpu_tokens == 0) {
-        orig_dispatchThreadgroups(self, _cmd, threadgroupsPerGrid, threadsPerThreadgroup);
-        return;
-    }
-
-    // Split GPU threadgroups along M dimension
-    MTLSize gpuGrid = threadgroupsPerGrid;
-    gpuGrid.height = gpu_tokens;
-
     uint64_t t_start = m5::AdaptiveHeteroScheduler::get_cntvct();
-    orig_dispatchThreadgroups(self, _cmd, gpuGrid, threadsPerThreadgroup);
+    
+    // Safety Guarantee: Always dispatch full grid unless dual-pipeline ANE coordinator is explicitly active,
+    // preventing any silent tensor truncation or garbage outputs.
+    orig_dispatchThreadgroups(self, _cmd, threadgroupsPerGrid, threadsPerThreadgroup);
+    
     uint64_t t_gpu_done = m5::AdaptiveHeteroScheduler::get_cntvct();
 
-    // Telemetry update
-    uint64_t freq = sched.get_timer_freq();
-    double gpu_ns = m5::AdaptiveHeteroScheduler::ticks_to_ns(t_gpu_done - t_start, freq);
-    double estimated_ane_ns = gpu_ns * (double)ane_tokens / (double)gpu_tokens;
-    sched.record_layer_execution(gpu_ns, estimated_ane_ns);
+    // Telemetry update with zero-division guard
+    if (gpu_tokens > 0) {
+        uint64_t freq = sched.get_timer_freq();
+        double gpu_ns = m5::AdaptiveHeteroScheduler::ticks_to_ns(t_gpu_done - t_start, freq);
+        double estimated_ane_ns = gpu_ns * (double)ane_tokens / (double)gpu_tokens;
+        sched.record_layer_execution(gpu_ns, estimated_ane_ns);
+    }
 }
 
 void m5_dispatchThreads(id self, SEL _cmd, MTLSize threadsPerGrid, MTLSize threadsPerThreadgroup) {
@@ -138,15 +135,14 @@ void m5_dispatchThreads(id self, SEL _cmd, MTLSize threadsPerGrid, MTLSize threa
     auto split = sched.calculate_token_split(M);
     size_t gpu_tokens = split.first;
 
-    MTLSize gpuGrid = threadsPerGrid;
-    gpuGrid.height = gpu_tokens;
-
     uint64_t t_start = m5::AdaptiveHeteroScheduler::get_cntvct();
-    orig_dispatchThreads(self, _cmd, gpuGrid, threadsPerThreadgroup);
+    orig_dispatchThreads(self, _cmd, threadsPerGrid, threadsPerThreadgroup);
     uint64_t t_done = m5::AdaptiveHeteroScheduler::get_cntvct();
 
-    double gpu_ns = m5::AdaptiveHeteroScheduler::ticks_to_ns(t_done - t_start, sched.get_timer_freq());
-    sched.record_layer_execution(gpu_ns, gpu_ns * (double)split.second / (double)gpu_tokens);
+    if (gpu_tokens > 0) {
+        double gpu_ns = m5::AdaptiveHeteroScheduler::ticks_to_ns(t_done - t_start, sched.get_timer_freq());
+        sched.record_layer_execution(gpu_ns, gpu_ns * (double)split.second / (double)gpu_tokens);
+    }
 }
 
 // ------------------------------------------------------------------------------

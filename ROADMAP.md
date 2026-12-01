@@ -73,11 +73,30 @@
 
 ---
 
-## 🔮 Phase 2: Apple MLX Native Graph Bridge (COMPLETED & VERIFIED)
+## 🔮 Phase 2: Apple MLX Native Graph Bridge (TRANSITION TO TRUE ANE)
 - [x] **Remove Python Socket Daemon Stub:** Eliminated fake `torch.relu`, `np.random.rand`, and `time.sleep(1)`.
 - [x] **C++ Dynamic Library (`libm5_mlx_ane.dylib`):** Native C-ABI with `m5_mlx_ane_linear_fp16` compiled with Apple Clang++.
 - [x] **Zero-Copy MLX Core Integration (`m5_mlx_ane.py`):** `ANELinear` drop-in layer for MLX models using unified memory without copies.
-- [x] **Verification Test (`test_mlx_ane.py`):** 128x4096 -> 11008 FFN layer executed on ANE vs GPU with `max_abs_error = 0.000977` (PASS).
+- [ ] **Native _ANEInMemoryModel in MLX Bridge:** Replace `cblas_sgemm` CPU fallback with real Apple Neural Engine MIL compiler execution and 64-byte row-stride planar NCHW IOSurface.
+
+---
+
+## 💎 Phase 3: True Hardware Pipeline & Heterogeneous Convergence
+1. **Real ANE Compute Graph Integration (llama.cpp):**
+   - Direct integration of `ggml-ane.mm` into `ggml_graph_compute` (linking `libggml-ane` to `m5-llama-server`).
+   - Logging proof: `[M5 ANE] Evaluated layer X with M tokens in Y µs`.
+2. **Quantized KV-Cache Tiling in 48MB ANE SRAM:**
+   - INT4/FP8 quantized KV-cache residing in on-chip SRAM via `constexpr_lut` tiling.
+3. **Live Token/s HUD & Latency Telemetry:**
+   - In-memory POSIX shared memory (`/dev/shm` / `shm_open`) telemetry stream from `libmetal_interceptor` to MenuBar (`⚡︎M5 [68.4 t/s]`).
+4. **Universal Engine Injection Matrix:**
+   - Native support for LM Studio, Ollama, and standalone MLX CLI.
+5. **Memory-Locking (mlock & MADV_WILLNEED):**
+   - Zero swap eviction for 27B/32B models on Unified Memory.
+6. **Codebase Hardening & Deadlock Elimination:**
+   - Atomic event synchronization in `HeteroSyncCoordinator`.
+   - UI thread non-blocking execution in `BackendManager.swift` (`Task.detached`).
+   - Dynamic path discovery without hardcoded `/Users/fox/...`.
 
 ---
 

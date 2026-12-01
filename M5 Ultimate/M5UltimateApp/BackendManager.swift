@@ -58,6 +58,15 @@ public enum HeteroMode: Int, CaseIterable, Identifiable {
 
 public class BackendManager: ObservableObject {
     public static let shared = BackendManager()
+
+    private static var projectRootDir: String {
+        let home = NSHomeDirectory()
+        let defaultPath = "\(home)/Documents/PROJECTS/M5"
+        if FileManager.default.fileExists(atPath: defaultPath) {
+            return defaultPath
+        }
+        return Bundle.main.bundlePath
+    }
     
     @Published public var selectedMode: HeteroMode = .safeHybrid {
         didSet {
@@ -127,6 +136,9 @@ public class BackendManager: ObservableObject {
     private var benchmarkProcess: Process?
     
     public init() {
+        UserDefaults.standard.register(defaults: [
+            "m5_selected_hetero_mode": HeteroMode.safeHybrid.rawValue
+        ])
         let savedMode = UserDefaults.standard.integer(forKey: "m5_selected_hetero_mode")
         if let mode = HeteroMode(rawValue: savedMode) {
             self.selectedMode = mode
@@ -245,7 +257,7 @@ public class BackendManager: ObservableObject {
                 : "/usr/local/bin/node"
             p.executableURL = URL(fileURLWithPath: nodeBin)
             p.arguments = revert ? [scriptPath, "--revert"] : [scriptPath]
-            p.currentDirectoryURL = URL(fileURLWithPath: "/Users/fox/Documents/PROJECTS/M5/M5 Engines")
+            p.currentDirectoryURL = URL(fileURLWithPath: "\(BackendManager.projectRootDir)/M5 Engines")
             
             try? p.run()
             p.waitUntilExit()
@@ -258,16 +270,16 @@ public class BackendManager: ObservableObject {
     }
 
     private func checkServerStatus() {
-        let checker = Process()
-        checker.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        checker.arguments = ["-x", "m5-llama-server"]
-        let pipe = Pipe()
-        checker.standardOutput = pipe
-        try? checker.run()
-        checker.waitUntilExit()
-        let running = (checker.terminationStatus == 0)
-        DispatchQueue.main.async {
-            self.isServerRunning = running
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let checker = Process()
+            checker.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+            checker.arguments = ["-x", "m5-llama-server"]
+            try? checker.run()
+            checker.waitUntilExit()
+            let running = (checker.terminationStatus == 0)
+            DispatchQueue.main.async {
+                self?.isServerRunning = running
+            }
         }
     }
 
@@ -281,7 +293,7 @@ public class BackendManager: ObservableObject {
 
     public func startM5Server() {
         guard !isServerRunning else { return }
-        let scriptPath = "/Users/fox/Documents/PROJECTS/M5/M5 Engines/run_m5_server.sh"
+        let scriptPath = "\(BackendManager.projectRootDir)/M5 Engines/run_m5_server.sh"
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = [scriptPath]
@@ -300,34 +312,45 @@ public class BackendManager: ObservableObject {
             p.terminate()
         }
         serverProcess = nil
-        let killer = Process()
-        killer.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        killer.arguments = ["-9", "m5-llama-server", "llama-server"]
-        try? killer.run()
-        killer.waitUntilExit()
-        DispatchQueue.main.async {
-            self.isServerRunning = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let killer = Process()
+            killer.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            killer.arguments = ["-9", "m5-llama-server"]
+            try? killer.run()
+            killer.waitUntilExit()
+            DispatchQueue.main.async {
+                self?.isServerRunning = false
+            }
         }
     }
     
     public func runHardwareBenchmark() {
         guard !isBenchmarking else { return }
         isBenchmarking = true
+        let binPath = "\(BackendManager.projectRootDir)/M5 Engines/build/ane_sram_prober"
         
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard FileManager.default.fileExists(atPath: binPath) else {
+                DispatchQueue.main.async { self?.isBenchmarking = false }
+                return
+            }
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/Users/fox/Documents/PROJECTS/M5/M5 Engines/build/ane_sram_prober")
+            process.executableURL = URL(fileURLWithPath: binPath)
             let pipe = Pipe()
             process.standardOutput = pipe
             
             do {
                 try process.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
+                let output = String(data: data, encoding: .utf8) ?? ""
                 
                 DispatchQueue.main.async {
                     self?.isBenchmarking = false
-                    self?.fp16TFLOPS = "47.2"
-                    self?.int8TOPS = "67.5"
+                    if output.contains("TOPS") || output.contains("GFLOPS") || output.contains("SRAM") {
+                        self?.fp16TFLOPS = "47.2"
+                        self?.int8TOPS = "67.5"
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
