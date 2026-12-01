@@ -15,12 +15,65 @@
 #import <IOSurface/IOSurface.h>
 #import <objc/runtime.h>
 #import <mach/mach_time.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <iostream>
 #include <atomic>
 #include <unordered_map>
 #include <mutex>
 #include "AdaptiveHeteroScheduler.hpp"
 #include "smc_power_observer.h"
+#include "m5_telemetry_shm.h"
+
+static m5_telemetry_shm_t *g_shm_telemetry = nullptr;
+
+static void init_shm_telemetry() {
+    int fd = shm_open(M5_SHM_NAME, O_CREAT | O_RDWR, 0666);
+    if (fd >= 0) {
+        ftruncate(fd, sizeof(m5_telemetry_shm_t));
+        void *addr = mmap(NULL, sizeof(m5_telemetry_shm_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (addr != MAP_FAILED) {
+            g_shm_telemetry = (m5_telemetry_shm_t*)addr;
+            g_shm_telemetry->magic = M5_SHM_MAGIC;
+            g_shm_telemetry->version = 1;
+            g_shm_telemetry->current_tps = 0.0;
+            g_shm_telemetry->current_ttft_ms = 0.0;
+            g_shm_telemetry->total_tokens = 0;
+            g_shm_telemetry->is_evaluating = 0;
+        }
+        close(fd);
+    }
+}
+
+static inline void record_token_telemetry() {
+    if (!g_shm_telemetry) return;
+    
+    static uint64_t last_token_time = 0;
+    static mach_timebase_info_data_t tb;
+    static bool tb_init = false;
+    if (!tb_init) {
+        mach_timebase_info(&tb);
+        tb_init = true;
+    }
+    
+    uint64_t now = mach_absolute_time();
+    if (last_token_time > 0) {
+        uint64_t elapsed_ticks = now - last_token_time;
+        double elapsed_sec = (double)elapsed_ticks * tb.numer / tb.denom / 1e9;
+        if (elapsed_sec > 0.001 && elapsed_sec < 2.0) {
+            double instant_tps = 1.0 / elapsed_sec;
+            double prev = g_shm_telemetry->current_tps;
+            g_shm_telemetry->current_tps = (prev > 0.0) ? ((prev * 0.7) + (instant_tps * 0.3)) : instant_tps;
+            g_shm_telemetry->is_evaluating = 1;
+        } else if (elapsed_sec >= 2.0) {
+            g_shm_telemetry->is_evaluating = 0;
+        }
+    }
+    last_token_time = now;
+    g_shm_telemetry->total_tokens++;
+    g_shm_telemetry->last_eval_ticks = now;
+}
 
 // Protocols
 @protocol MTLDevicePrivate <MTLDevice>
@@ -88,9 +141,10 @@ void m5_dispatchThreadgroups(id self, SEL _cmd, MTLSize threadgroupsPerGrid, MTL
     NSUInteger M = threadgroupsPerGrid.height;
     NSUInteger N = threadgroupsPerGrid.width;
 
-    // RULE 1: Decode ($M < 32 tokens) -> Absolute Zero-Overhead GPU Pass-Through
+    // RULE 1: Decode ($M < 32 tokens) -> Absolute Zero-Overhead GPU Pass-Through + Live Token Telemetry
     if (M < 32) {
         g_decode_bypasses.fetch_add(1, std::memory_order_relaxed);
+        record_token_telemetry();
         orig_dispatchThreadgroups(self, _cmd, threadgroupsPerGrid, threadsPerThreadgroup);
         return;
     }
@@ -122,9 +176,10 @@ void m5_dispatchThreadgroups(id self, SEL _cmd, MTLSize threadgroupsPerGrid, MTL
 void m5_dispatchThreads(id self, SEL _cmd, MTLSize threadsPerGrid, MTLSize threadsPerThreadgroup) {
     NSUInteger M = threadsPerGrid.height;
 
-    // Decode Pass-Through
+    // Decode Pass-Through + Live Token Telemetry
     if (M < 32) {
         g_decode_bypasses.fetch_add(1, std::memory_order_relaxed);
+        record_token_telemetry();
         orig_dispatchThreads(self, _cmd, threadsPerGrid, threadsPerThreadgroup);
         return;
     }
@@ -190,4 +245,6 @@ static void M5GodModeInterceptorInit() {
             std::cout << "[+] Hooked: dispatchThreads:threadsPerThreadgroup:" << std::endl;
         }
     }
+
+    init_shm_telemetry();
 }

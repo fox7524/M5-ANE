@@ -132,6 +132,11 @@ public class BackendManager: ObservableObject {
     @Published public var fp16TFLOPS: String = "47.2"
     @Published public var int8TOPS: String = "67.5"
     
+    // Live Inference Telemetry (POSIX Shared Memory)
+    @Published public var liveTPS: Double = 0.0
+    @Published public var isEvaluating: Bool = false
+    @Published public var totalTokens: UInt64 = 0
+    
     private var telemetryTimer: Timer?
     private var benchmarkProcess: Process?
     
