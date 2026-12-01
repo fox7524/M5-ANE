@@ -88,6 +88,11 @@ public class BackendManager: ObservableObject {
     @Published public var activeModelName: String = "Nemotron-3.5-Bolt-E4B"
     private var serverProcess: Process?
 
+    // LM Studio Direct Binary Hook / Injection
+    @Published public var isLMStudioInjected: Bool = false
+    @Published public var isInjecting: Bool = false
+    @Published public var injectionStatusText: String = "Kontrol ediliyor..."
+
     @Published public var isM5UltimateActive: Bool = false {
         didSet {
             if isM5UltimateActive {
@@ -194,8 +199,57 @@ public class BackendManager: ObservableObject {
             self.currentFanRPM = rpm
         }
 
-        // 4. Poll Server Status
+        // 4. Poll Server & LM Studio Status
         checkServerStatus()
+        checkLMStudioInjectionStatus()
+    }
+
+    public func checkLMStudioInjectionStatus() {
+        let home = NSHomeDirectory()
+        let backendsPath = "\(home)/.cache/lm-studio/extensions/backends"
+        let fm = FileManager.default
+        
+        var injected = false
+        if let subdirs = try? fm.contentsOfDirectory(atPath: backendsPath) {
+            for dir in subdirs {
+                let patchedPath = "\(backendsPath)/\(dir)/llama-server.patched"
+                let origPath = "\(backendsPath)/\(dir)/llama-server.orig"
+                if fm.fileExists(atPath: patchedPath) || fm.fileExists(atPath: origPath) {
+                    injected = true
+                    break
+                }
+            }
+        }
+        
+        DispatchQueue.main.async {
+            self.isLMStudioInjected = injected
+            self.injectionStatusText = injected ? "M5 Hook Enjekte Edildi (Aktif)" : "LM Studio Orijinal (Hook Yok)"
+        }
+    }
+
+    public func toggleLMStudioInjection() {
+        guard !isInjecting else { return }
+        isInjecting = true
+        let scriptPath = "/Users/fox/Documents/PROJECTS/M5/M5 Engines/crack_lmstudio.js"
+        let revert = isLMStudioInjected
+        
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/local/bin/node")
+            if !FileManager.default.fileExists(atPath: "/usr/local/bin/node") {
+                p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/node")
+            }
+            p.arguments = revert ? [scriptPath, "--revert"] : [scriptPath]
+            p.currentDirectoryURL = URL(fileURLWithPath: "/Users/fox/Documents/PROJECTS/M5/M5 Engines")
+            
+            try? p.run()
+            p.waitUntilExit()
+            
+            DispatchQueue.main.async {
+                self?.isInjecting = false
+                self?.checkLMStudioInjectionStatus()
+            }
+        }
     }
 
     private func checkServerStatus() {
