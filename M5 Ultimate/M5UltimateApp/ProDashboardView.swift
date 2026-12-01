@@ -4,322 +4,282 @@ struct ProDashboardView: View {
     @ObservedObject var backend = BackendManager.shared
     
     var body: some View {
-        HStack(spacing: 18) {
-            // SOL SÜTUN: MİMARİ & MOTOR & MODLAR
-            VStack(alignment: .leading, spacing: 14) {
+        HStack(spacing: 0) {
+            // SOL SÜTUN: MİMARİ & LM STUDIO HOOK
+            VStack(alignment: .leading, spacing: 16) {
                 // Header
-                HStack(alignment: .center, spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.cyan.opacity(0.8), Color.purple.opacity(0.8)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 44, height: 44)
-                            .shadow(color: .cyan.opacity(0.5), radius: 8, x: 0, y: 0)
-                        
-                        Image(systemName: "cpu.fill")
-                            .font(.system(size: 22, weight: .bold))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text("M5 PRO")
+                            .font(.system(size: 18, weight: .black, design: .monospaced))
                             .foregroundColor(.white)
-                    }
-                    
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("M5 PRO HETERO")
-                                .font(.system(size: 16, weight: .black, design: .monospaced))
-                                .foregroundColor(.white)
-                            
-                            Text("STUDIO PRO")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
-                                .background(Color.cyan.opacity(0.25))
-                                .foregroundColor(.cyan)
-                                .cornerRadius(4)
-                        }
                         
-                        Text("18-Core CPU · 20-Core AGX GPU · 16-Core ANE (Gen 17)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundColor(.gray)
-                    }
-                    
-                    Spacer()
-                }
-                .padding(.bottom, 2)
-                
-                // 4-Mode Selector Section
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("HETERO-INFERENCE STRATEJİSİ")
+                        Text("HETERO STUDIO")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(.cyan)
-                        Spacer()
-                        Text("M5 CHIP-AWARE")
-                            .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                            .foregroundColor(.gray)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color(red: 0.0, green: 0.88, blue: 0.95).opacity(0.15))
+                            .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                            .cornerRadius(3)
                     }
                     
-                    ForEach(HeteroMode.allCases) { mode in
-                        ProModeCardView(
-                            mode: mode,
-                            isSelected: backend.selectedMode == mode,
-                            action: {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-                                    backend.selectedMode = mode
-                                }
-                            }
-                        )
-                    }
+                    Text("18-Core CPU · 20-Core AGXG17S GPU · 16-Core ANE Gen 17")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(.gray)
                 }
                 
-                // Hetero Inference Server (LM Studio / OpenAI API Köprüsü)
+                Divider().background(Color.white.opacity(0.08))
+                
+                // Section: Inference Modes (Clean Minimalist List)
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("M5 NATIVE SERVER (LM STUDIO & OPENAI BRIDGE)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(.cyan)
-                        Spacer()
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(backend.isServerRunning ? Color.green : Color.red.opacity(0.8))
-                                .frame(width: 7, height: 7)
-                            Text(backend.isServerRunning ? "ONLINE :\(backend.serverPort)" : "OFFLINE")
-                                .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                                .foregroundColor(backend.isServerRunning ? .green : .gray)
-                        }
-                    }
+                    Text("HETEROJEN ÇIKARIM REJİMİ")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(.gray)
                     
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Endpoint: http://127.0.0.1:\(backend.serverPort)/v1")
-                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                                    .foregroundColor(backend.isServerRunning ? .white : .gray)
-                                
-                                Text("Aktif Model: \(backend.activeModelName)")
-                                    .font(.system(size: 9.5))
-                                    .foregroundColor(.gray)
-                            }
-                            
-                            Spacer()
-                            
+                    VStack(spacing: 4) {
+                        ForEach(HeteroMode.allCases) { mode in
+                            let isSelected = backend.selectedMode == mode
                             Button(action: {
-                                backend.toggleM5Server()
+                                backend.selectedMode = mode
                             }) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: backend.isServerRunning ? "stop.fill" : "play.fill")
-                                    Text(backend.isServerRunning ? "Sunucuyu Durdur" : "Sunucuyu Başlat")
+                                HStack(spacing: 10) {
+                                    Rectangle()
+                                        .fill(isSelected ? Color(red: 0.0, green: 0.88, blue: 0.95) : Color.clear)
+                                        .frame(width: 2.5, height: 28)
+                                    
+                                    VStack(alignment: .leading, spacing: 1.5) {
+                                        HStack {
+                                            Text("\(mode.numberPrefix). \(mode.title)")
+                                                .font(.system(size: 11.5, weight: isSelected ? .bold : .medium))
+                                                .foregroundColor(isSelected ? .white : Color.gray.opacity(0.8))
+                                            
+                                            Spacer()
+                                            
+                                            Text(mode.tag)
+                                                .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                                                .foregroundColor(isSelected ? Color(red: 0.0, green: 0.88, blue: 0.95) : Color.gray.opacity(0.4))
+                                        }
+                                        
+                                        Text(mode.subtitle)
+                                            .font(.system(size: 9))
+                                            .foregroundColor(isSelected ? Color.white.opacity(0.7) : Color.gray.opacity(0.6))
+                                            .lineLimit(1)
+                                    }
                                 }
-                                .font(.system(size: 11, weight: .bold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(backend.isServerRunning ? Color.red.opacity(0.25) : Color.green.opacity(0.25))
-                                .foregroundColor(backend.isServerRunning ? .red : .green)
-                                .cornerRadius(6)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(backend.isServerRunning ? Color.red.opacity(0.6) : Color.green.opacity(0.6), lineWidth: 1)
-                                )
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 6)
+                                .background(isSelected ? Color.white.opacity(0.03) : Color.clear)
+                                .cornerRadius(4)
                             }
                             .buttonStyle(.plain)
                         }
-                        
-                        Text("LM Studio içinde Local Server alanına bağlanabilir veya terminalden curl/openai API ile sıfır veri bozulmasıyla sorgu atabilirsiniz.")
-                            .font(.system(size: 9))
+                    }
+                }
+                
+                Divider().background(Color.white.opacity(0.08))
+                
+                // Section: LM Studio Direct Binary Injection Console
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("LM STUDIO DOĞRUDAN ENJEKSİYON")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.gray)
+                        Spacer()
+                        Text(backend.isLMStudioInjected ? "HOOK DEVREDE" : "BEKLEMEDE")
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(backend.isLMStudioInjected ? Color.green.opacity(0.15) : Color.gray.opacity(0.15))
+                            .foregroundColor(backend.isLMStudioInjected ? .green : .gray)
+                            .cornerRadius(3)
+                    }
+                    
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("LM Studio backend ikililerine (llama-server, python3.11) doğrudan Mach-O libmetal_interceptor.dylib kütüphanesi enjekte edilir.")
+                            .font(.system(size: 9.5))
                             .foregroundColor(.gray.opacity(0.8))
+                            .lineSpacing(2)
+                        
+                        HStack(spacing: 8) {
+                            Button(action: {
+                                backend.toggleLMStudioInjection()
+                            }) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: backend.isLMStudioInjected ? "arrow.uturn.backward" : "bolt.badge.shield.half.filled")
+                                    Text(backend.isInjecting ? "İşleniyor..." : (backend.isLMStudioInjected ? "Enjeksiyonu Kaldır (Revert)" : "LM Studio'ya Enjekte Et"))
+                                }
+                                .font(.system(size: 11, weight: .bold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(backend.isLMStudioInjected ? Color.red.opacity(0.18) : Color(red: 0.0, green: 0.88, blue: 0.95).opacity(0.18))
+                                .foregroundColor(backend.isLMStudioInjected ? .red : Color(red: 0.0, green: 0.88, blue: 0.95))
+                                .cornerRadius(5)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 5)
+                                        .stroke(backend.isLMStudioInjected ? Color.red.opacity(0.4) : Color(red: 0.0, green: 0.88, blue: 0.95).opacity(0.4), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(backend.isInjecting)
+                        }
                     }
                     .padding(10)
-                    .background(Color.white.opacity(0.03))
-                    .cornerRadius(8)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(Color.white.opacity(0.06), lineWidth: 1)
-                    )
+                    .background(Color.white.opacity(0.02))
+                    .cornerRadius(6)
                 }
                 
                 Spacer()
             }
+            .padding(22)
             .frame(maxWidth: .infinity)
             
-            // DİKEY AYIRICI
+            // Dikey İnce Ayırıcı
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(Color.white.opacity(0.06))
                 .frame(width: 1)
-                .padding(.vertical, 4)
             
-            // SAĞ SÜTUN: DONANIM, TERMAL, GÜÇ & CANLI TELEMETRİ
-            VStack(alignment: .leading, spacing: 14) {
-                // Termal ve Donanım Kalkanları
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("DONANIM VE TERMAL KALKANLAR")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(.orange)
-                    
-                    ProHardwareShieldRow(
-                        title: "Agresif Soğutma (Max Fan Override)",
-                        subtitle: "SMC FS! manuel mod, 5800+ RPM hedefi (AppleCLPC 70°C tavanını engeller)",
-                        badge: backend.isMaxCoolingActive ? "\(Int(backend.currentFanRPM > 0 ? backend.currentFanRPM : 5800)) RPM" : "AUTO",
-                        icon: "fan.fill",
-                        iconColor: .cyan,
-                        isOn: $backend.isMaxCoolingActive
-                    )
-                    
-                    ProHardwareShieldRow(
-                        title: "High Power & CLPC Kalkanı",
-                        subtitle: "IOPMAssertion ile macOS güç kısma ve enerji tasarrufu uykusunu erteler",
-                        badge: backend.isHighPowerShieldActive ? "SHIELDED" : "NORMAL",
-                        icon: "bolt.shield.fill",
-                        iconColor: .orange,
-                        isOn: $backend.isHighPowerShieldActive
-                    )
-                }
-                
-                // Canlı Donanım Telemetrisi ve Güç
-                VStack(alignment: .leading, spacing: 10) {
+            // SAĞ SÜTUN: DONANIM, TERMAL, GÜÇ & HESAPLAMA
+            VStack(alignment: .leading, spacing: 16) {
+                // Large Monolithic Watt Display
+                VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("CANLI DONANIM VE GÜÇ MONİTÖRÜ")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(.cyan)
+                        Text("M5 PRO ÇİP GÜÇ TÜKETİMİ")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.gray)
                         Spacer()
                         if backend.isBurstActive {
-                            Text("BURST AKTİF (135W+)")
+                            Text("BURST MOD (135W+)")
                                 .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.2))
                                 .foregroundColor(.orange)
-                                .cornerRadius(4)
                         }
                     }
                     
-                    // Büyük Watt Kartı
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("ANLIK PAKET GÜCÜ")
-                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.gray)
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text(String(format: "%.1f", backend.currentPowerW > 0 ? backend.currentPowerW : 8.5))
-                                    .font(.system(size: 28, weight: .black, design: .monospaced))
-                                    .foregroundColor(backend.currentPowerW > 120 ? .red : (backend.currentPowerW > 60 ? .orange : .green))
-                                Text("WATT")
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.gray)
-                            }
-                        }
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(String(format: "%.1f", backend.currentPowerW > 0 ? backend.currentPowerW : 8.5))
+                            .font(.system(size: 38, weight: .black, design: .monospaced))
+                            .foregroundColor(.white)
+                        
+                        Text("WATT")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundColor(.gray)
                         
                         Spacer()
                         
-                        VStack(alignment: .trailing, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text("GPU:")
-                                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.gray)
-                                Text(String(format: "%.1f W", backend.gpuPowerW > 0 ? backend.gpuPowerW : 5.2))
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.cyan)
-                            }
-                            HStack(spacing: 6) {
-                                Text("ANE:")
-                                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.gray)
-                                Text(String(format: "%.1f W", backend.anePowerW > 0 ? backend.anePowerW : 3.8))
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                    .foregroundColor(.purple)
-                            }
-                        }
-                    }
-                    .padding(10)
-                    .background(Color.white.opacity(0.03))
-                    .cornerRadius(8)
-                    
-                    // GPU vs ANE Yük Dağılımı
-                    VStack(spacing: 6) {
-                        HStack {
-                            Text("GPU AGXG17S (\(Int(backend.gpuLoad * 100))%)")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(.cyan)
-                            Spacer()
-                            Text("ANE 16-Core (\(Int(backend.aneLoad * 100))%)")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text("GPU: \(String(format: "%.1f W", backend.gpuPowerW > 0 ? backend.gpuPowerW : 5.2))")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                            Text("ANE: \(String(format: "%.1f W", backend.anePowerW > 0 ? backend.anePowerW : 3.8))")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
                                 .foregroundColor(.purple)
                         }
-                        
-                        GeometryReader { geo in
-                            HStack(spacing: 2) {
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(LinearGradient(colors: [.blue, .cyan], startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: max(4, geo.size.width * CGFloat(backend.gpuLoad > 0 ? backend.gpuLoad : 0.68)))
-                                
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(LinearGradient(colors: [.purple, .pink], startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: max(4, geo.size.width * CGFloat(backend.aneLoad > 0 ? backend.aneLoad : 0.32)))
-                            }
-                        }
-                        .frame(height: 8)
-                        .background(Color.white.opacity(0.08))
-                        .cornerRadius(4)
-                    }
-                    
-                    // Hesaplama Kapasitesi
-                    HStack(spacing: 10) {
-                        VStack(spacing: 2) {
-                            Text("FP16 COMPUTE")
-                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.gray)
-                            Text("\(backend.fp16TFLOPS) TFLOPS")
-                                .font(.system(size: 13, weight: .black, design: .monospaced))
-                                .foregroundColor(.white)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.04))
-                        .cornerRadius(6)
-                        
-                        VStack(spacing: 2) {
-                            Text("INT8 COMPUTE")
-                                .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                                .foregroundColor(.gray)
-                            Text("\(backend.int8TOPS) TOPS")
-                                .font(.system(size: 13, weight: .black, design: .monospaced))
-                                .foregroundColor(.cyan)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(Color.white.opacity(0.04))
-                        .cornerRadius(6)
                     }
                 }
-                .padding(10)
-                .background(Color.black.opacity(0.25))
-                .cornerRadius(8)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.white.opacity(0.06), lineWidth: 1)
-                )
                 
-                // Actions (Benchmark & Exit)
-                HStack(spacing: 10) {
+                Divider().background(Color.white.opacity(0.08))
+                
+                // Thermal & Hardware Shields
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("DONANIM VE TERMAL KALKANLAR")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(.gray)
+                    
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Agresif Soğutma (Max Fan Override)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(backend.isMaxCoolingActive ? .white : .gray)
+                            Text("SMC FS! 5800+ RPM kilidi (AppleCLPC 70°C kısmasını önler)")
+                                .font(.system(size: 9))
+                                .foregroundColor(.gray.opacity(0.7))
+                        }
+                        Spacer()
+                        Toggle("", isOn: $backend.isMaxCoolingActive)
+                            .toggleStyle(SwitchToggleStyle(tint: Color(red: 0.0, green: 0.88, blue: 0.95)))
+                            .scaleEffect(0.7)
+                            .frame(width: 36)
+                    }
+                    
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("High Power & CLPC Kalkanı")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(backend.isHighPowerShieldActive ? .white : .gray)
+                            Text("IOPMAssertion uyku ve termal frekans düşürme engelleyici")
+                                .font(.system(size: 9))
+                                .foregroundColor(.gray.opacity(0.7))
+                        }
+                        Spacer()
+                        Toggle("", isOn: $backend.isHighPowerShieldActive)
+                            .toggleStyle(SwitchToggleStyle(tint: Color.orange))
+                            .scaleEffect(0.7)
+                            .frame(width: 36)
+                    }
+                }
+                
+                Divider().background(Color.white.opacity(0.08))
+                
+                // Hardware Utilization
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("GPU AGXG17S (\(Int(backend.gpuLoad * 100))%)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                        Spacer()
+                        Text("ANE 16-Core (\(Int(backend.aneLoad * 100))%)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.purple)
+                    }
+                    
+                    GeometryReader { geo in
+                        HStack(spacing: 2) {
+                            Rectangle()
+                                .fill(Color(red: 0.0, green: 0.88, blue: 0.95))
+                                .frame(width: max(4, geo.size.width * CGFloat(backend.gpuLoad > 0 ? backend.gpuLoad : 0.68)))
+                            Rectangle()
+                                .fill(Color.purple)
+                                .frame(width: max(4, geo.size.width * CGFloat(backend.aneLoad > 0 ? backend.aneLoad : 0.32)))
+                        }
+                    }
+                    .frame(height: 4)
+                    .background(Color.white.opacity(0.08))
+                    
+                    HStack(spacing: 12) {
+                        HStack(spacing: 4) {
+                            Text("FP16:")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(.gray)
+                            Text("\(backend.fp16TFLOPS) TFLOPS")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(.white)
+                        }
+                        
+                        HStack(spacing: 4) {
+                            Text("INT8:")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(.gray)
+                            Text("\(backend.int8TOPS) TOPS")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                
+                Spacer()
+                
+                // Action Buttons
+                HStack(spacing: 8) {
                     Button(action: {
                         backend.runHardwareBenchmark()
                     }) {
-                        HStack(spacing: 8) {
-                            Image(systemName: backend.isBenchmarking ? "hourglass" : "bolt.fill")
-                            Text(backend.isBenchmarking ? "Donanım Ölçülüyor..." : "Donanım Testini Çalıştır")
-                        }
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(Color.cyan.opacity(0.25))
-                        .foregroundColor(.cyan)
-                        .cornerRadius(8)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.cyan.opacity(0.5), lineWidth: 1)
-                        )
+                        Text(backend.isBenchmarking ? "Donanım Ölçülüyor..." : "Donanım Doğrulama Testi")
+                            .font(.system(size: 11, weight: .bold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.06))
+                            .foregroundColor(.white)
+                            .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
                     .disabled(backend.isBenchmarking)
@@ -328,142 +288,20 @@ struct ProDashboardView: View {
                         backend.cleanupAndExit()
                     }) {
                         Text("Çıkış")
-                            .font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Color.white.opacity(0.08))
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.04))
                             .foregroundColor(.gray)
-                            .cornerRadius(8)
+                            .cornerRadius(5)
                     }
                     .buttonStyle(.plain)
                 }
-                
-                Spacer()
             }
+            .padding(22)
             .frame(maxWidth: .infinity)
         }
-        .padding(20)
-        .frame(width: 860, height: 600)
-        .background(
-            ZStack {
-                Color(red: 0.05, green: 0.06, blue: 0.08)
-                RadialGradient(
-                    gradient: Gradient(colors: [Color.cyan.opacity(0.09), Color.clear]),
-                    center: .topLeading,
-                    startRadius: 50,
-                    endRadius: 500
-                )
-            }
-        )
-    }
-}
-
-struct ProModeCardView: View {
-    let mode: HeteroMode
-    let isSelected: Bool
-    let action: () -> Void
-    
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(isSelected ? Color.cyan.opacity(0.3) : Color.white.opacity(0.05))
-                        .frame(width: 32, height: 32)
-                    
-                    Image(systemName: mode.icon)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(isSelected ? .cyan : .gray)
-                }
-                
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text("\(mode.numberPrefix). \(mode.title)")
-                            .font(.system(size: 11.5, weight: isSelected ? .bold : .semibold))
-                            .foregroundColor(isSelected ? .white : .gray)
-                        
-                        Spacer()
-                        
-                        Text(mode.tag)
-                            .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(isSelected ? Color.cyan : Color.white.opacity(0.1))
-                            .foregroundColor(isSelected ? .black : .gray)
-                            .cornerRadius(3)
-                    }
-                    
-                    Text(mode.subtitle)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(isSelected ? Color.white.opacity(0.8) : Color.gray.opacity(0.7))
-                        .lineLimit(2)
-                }
-            }
-            .padding(8)
-            .background(isSelected ? Color.cyan.opacity(0.14) : Color.white.opacity(0.03))
-            .cornerRadius(8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(isSelected ? Color.cyan.opacity(0.65) : Color.white.opacity(0.06), lineWidth: isSelected ? 1.5 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-struct ProHardwareShieldRow: View {
-    let title: String
-    let subtitle: String
-    let badge: String
-    let icon: String
-    let iconColor: Color
-    @Binding var isOn: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(isOn ? iconColor.opacity(0.2) : Color.white.opacity(0.04))
-                    .frame(width: 30, height: 30)
-                Image(systemName: icon)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(isOn ? iconColor : .gray)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundColor(isOn ? .white : .gray)
-                    
-                    Spacer()
-                    
-                    Text(badge)
-                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(isOn ? iconColor.opacity(0.25) : Color.white.opacity(0.08))
-                        .foregroundColor(isOn ? iconColor : .gray)
-                        .cornerRadius(3)
-                }
-
-                Text(subtitle)
-                    .font(.system(size: 9))
-                    .foregroundColor(Color.gray.opacity(0.75))
-                    .lineLimit(1)
-            }
-
-            Toggle("", isOn: $isOn)
-                .toggleStyle(SwitchToggleStyle(tint: iconColor))
-                .scaleEffect(0.75)
-                .frame(width: 40)
-        }
-        .padding(8)
-        .background(isOn ? iconColor.opacity(0.08) : Color.white.opacity(0.02))
-        .cornerRadius(8)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(isOn ? iconColor.opacity(0.4) : Color.white.opacity(0.05), lineWidth: 1)
-        )
+        .frame(width: 820, height: 500)
+        .background(Color(red: 0.06, green: 0.065, blue: 0.075))
     }
 }

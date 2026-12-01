@@ -36,7 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 2. Setup Popover for Quick Fine-Tuning
         popover = NSPopover()
-        popover.contentSize = NSSize(width: 320, height: 440)
+        popover.contentSize = NSSize(width: 290, height: 360)
         popover.behavior = .transient
         popover.animates = true
         
@@ -98,7 +98,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let hostingController = NSHostingController(rootView: proView)
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 500),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
