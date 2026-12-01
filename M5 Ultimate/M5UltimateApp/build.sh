@@ -47,6 +47,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>LSUIElement</key>
+    <true/>
 </dict>
 </plist>
 EOF
@@ -68,7 +70,7 @@ EOF
 
 # 5. Swift UI derleme ve Linkleme
 echo "[*] Swift UI derleniyor ve linkleniyor..."
-swiftc App.swift ContentView.swift BackendManager.swift \
+swiftc App.swift ContentView.swift ProDashboardView.swift BackendManager.swift \
     -import-objc-header M5Ultimate-Bridging-Header.h \
     M5UltimateWrapper.o smc_fan_controller.o ane_bridge.o \
     -lc++ \

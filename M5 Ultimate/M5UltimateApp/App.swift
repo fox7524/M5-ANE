@@ -6,26 +6,20 @@ struct M5UltimateApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .frame(width: 330)
-                .background(Color(red: 0.05, green: 0.06, blue: 0.08))
-                .preferredColorScheme(.dark)
+        Settings {
+            EmptyView()
         }
-        .windowStyle(HiddenTitleBarWindowStyle())
     }
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
-    var modeMenuItems: [NSMenuItem] = []
-    var fanItem: NSMenuItem!
-    var shieldItem: NSMenuItem!
-    var powerItem: NSMenuItem!
-    var fp16Item: NSMenuItem!
-    var int8Item: NSMenuItem!
+    var popover: NSPopover!
+    var proDashboardWindow: NSWindow?
+    var eventMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 1. Setup Status Item in Menu Bar
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .black)
@@ -35,129 +29,93 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 .foregroundColor: NSColor.systemCyan
             ]
             button.attributedTitle = NSAttributedString(string: title, attributes: attributes)
+            button.target = self
+            button.action = #selector(togglePopover)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        setupMenu()
+
+        // 2. Setup Popover for Quick Fine-Tuning
+        popover = NSPopover()
+        popover.contentSize = NSSize(width: 320, height: 440)
+        popover.behavior = .transient
+        popover.animates = true
+        
+        let contentView = ContentView(onOpenProDashboard: { [weak self] in
+            self?.popover.performClose(nil)
+            self?.openProDashboardWindow()
+        })
+        popover.contentViewController = NSHostingController(rootView: contentView)
+
+        // 3. Event monitor to close popover when clicked outside
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            if let pop = self?.popover, pop.isShown {
+                pop.performClose(nil)
+            }
+        }
     }
 
-    func setupMenu() {
-        let menu = NSMenu()
-        
-        let titleItem = NSMenuItem(title: "M5 PRO HETERO INFERENCE", action: nil, keyEquivalent: "")
-        titleItem.isEnabled = false
-        menu.addItem(titleItem)
-        menu.addItem(NSMenuItem.separator())
-        
-        let openItem = NSMenuItem(title: "Denetim Masasını Aç...", action: #selector(openDashboard), keyEquivalent: "o")
-        menu.addItem(openItem)
-        menu.addItem(NSMenuItem.separator())
-        
-        // Mode Header
-        let modeHeader = NSMenuItem(title: "Çalışma Modu:", action: nil, keyEquivalent: "")
-        modeHeader.isEnabled = false
-        menu.addItem(modeHeader)
-        
-        modeMenuItems.removeAll()
-        for mode in HeteroMode.allCases {
-            let item = NSMenuItem(
-                title: "  \(mode.numberPrefix). \(mode.title) [\(mode.tag)]",
-                action: #selector(modeSelected(_:)),
-                keyEquivalent: "\(mode.id + 1)"
-            )
-            item.tag = mode.rawValue
-            item.state = (BackendManager.shared.selectedMode == mode) ? .on : .off
-            modeMenuItems.append(item)
-            menu.addItem(item)
+    @objc func togglePopover(_ sender: AnyObject?) {
+        guard let button = statusItem.button else { return }
+        let currentEvent = NSApp.currentEvent
+
+        // Sağ tık durumunda hızlı menü
+        if currentEvent?.type == .rightMouseUp {
+            showContextMenu()
+            return
         }
-        
+
+        // Sol tık: Popover Aç / Kapa
+        if popover.isShown {
+            popover.performClose(sender)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+
+    func showContextMenu() {
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "M5 PRO HETERO ULTIMATE", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-
-        // Hardware Shields Header
-        let shieldHeader = NSMenuItem(title: "Termal & Güç Kalkanları:", action: nil, keyEquivalent: "")
-        shieldHeader.isEnabled = false
-        menu.addItem(shieldHeader)
-
-        fanItem = NSMenuItem(title: "  ❄️ Agresif Soğutma (Max Fan)", action: #selector(toggleMaxCooling), keyEquivalent: "f")
-        menu.addItem(fanItem)
-
-        shieldItem = NSMenuItem(title: "  ⚡️ High Power & CLPC Kalkanı", action: #selector(toggleHighPowerShield), keyEquivalent: "p")
-        menu.addItem(shieldItem)
-
-        menu.addItem(NSMenuItem.separator())
-        
-        // Live Telemetry Item
-        powerItem = NSMenuItem(title: "  Anlık Güç: -- W", action: nil, keyEquivalent: "")
-        powerItem.isEnabled = false
-        menu.addItem(powerItem)
-        
-        fp16Item = NSMenuItem(title: "  FP16: 47.2 TFLOPS", action: nil, keyEquivalent: "")
-        fp16Item.isEnabled = false
-        menu.addItem(fp16Item)
-        
-        int8Item = NSMenuItem(title: "  INT8: 67.5 TOPS", action: nil, keyEquivalent: "")
-        int8Item.isEnabled = false
-        menu.addItem(int8Item)
-        
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Donanım Testini Çalıştır", action: #selector(triggerBenchmark), keyEquivalent: "t"))
-        
+        menu.addItem(NSMenuItem(title: "Ana Kontrol Merkezini Aç (Pro Studio)...", action: #selector(openProDashboardWindow), keyEquivalent: "o"))
+        menu.addItem(NSMenuItem(title: "Hızlı Ayarlar (Popover)", action: #selector(togglePopover), keyEquivalent: "p"))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Çıkış", action: #selector(quitApp), keyEquivalent: "q"))
         
         statusItem.menu = menu
-        
-        // Observe Telemetry
-        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.updateMenuTelemetry()
-        }
-    }
-    
-    @objc func modeSelected(_ sender: NSMenuItem) {
-        if let mode = HeteroMode(rawValue: sender.tag) {
-            BackendManager.shared.selectedMode = mode
-            for item in modeMenuItems {
-                item.state = (item.tag == mode.rawValue) ? .on : .off
-            }
-        }
-    }
-    
-    private func updateMenuTelemetry() {
-        let backend = BackendManager.shared
-        for item in modeMenuItems {
-            item.state = (item.tag == backend.selectedMode.rawValue) ? .on : .off
-        }
-        
-        fanItem.state = backend.isMaxCoolingActive ? .on : .off
-        let rpm = backend.currentFanRPM > 0 ? Int(backend.currentFanRPM) : (backend.isMaxCoolingActive ? 5800 : 1800)
-        fanItem.title = "  ❄️ Agresif Soğutma [\(rpm) RPM]"
-
-        shieldItem.state = backend.isHighPowerShieldActive ? .on : .off
-        shieldItem.title = backend.isHighPowerShieldActive ? "  ⚡️ High Power Kalkanı [AKTİF]" : "  ⚡️ High Power Kalkanı [KAPALI]"
-
-        let power = backend.currentPowerW > 0 ? backend.currentPowerW : 8.5
-        powerItem.title = String(format: "  Anlık Güç: %.1f W %@", power, backend.isBurstActive ? "(BURST 135W+)" : "")
-        fp16Item.title = "  FP16: \(backend.fp16TFLOPS) TFLOPS"
-        int8Item.title = "  INT8: \(backend.int8TOPS) TOPS"
-    }
-    
-    @objc func toggleMaxCooling() {
-        BackendManager.shared.isMaxCoolingActive.toggle()
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil // Popover ile çakışmaması için temizle
     }
 
-    @objc func toggleHighPowerShield() {
-        BackendManager.shared.isHighPowerShieldActive.toggle()
-    }
-    
-    @objc func triggerBenchmark() {
-        BackendManager.shared.runHardwareBenchmark()
-    }
-    
-    @objc func openDashboard() {
-        if let window = NSApplication.shared.windows.first {
+    @objc func openProDashboardWindow() {
+        if let window = proDashboardWindow {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
+            return
         }
+
+        let proView = ProDashboardView()
+        let hostingController = NSHostingController(rootView: proView)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.center()
+        window.setFrameAutosaveName("M5ProDashboardWindow")
+        window.title = "M5 PRO HETERO · STUDIO CONTROL CENTER"
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = NSColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0)
+        window.contentViewController = hostingController
+        window.isReleasedWhenClosed = false
+
+        self.proDashboardWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
-    
+
     @objc func quitApp() {
         BackendManager.shared.cleanupAndExit()
     }
