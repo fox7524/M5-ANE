@@ -82,6 +82,12 @@ public class BackendManager: ObservableObject {
     
     @Published public var currentFanRPM: Float = 0.0
 
+    // M5 Engine Server Control
+    @Published public var isServerRunning: Bool = false
+    @Published public var serverPort: Int = 8080
+    @Published public var activeModelName: String = "Nemotron-3.5-Bolt-E4B"
+    private var serverProcess: Process?
+
     @Published public var isM5UltimateActive: Bool = false {
         didSet {
             if isM5UltimateActive {
@@ -186,6 +192,62 @@ public class BackendManager: ObservableObject {
         let rpm = M5UltimateWrapper.getFanRPM()
         DispatchQueue.main.async {
             self.currentFanRPM = rpm
+        }
+
+        // 4. Poll Server Status
+        checkServerStatus()
+    }
+
+    private func checkServerStatus() {
+        let checker = Process()
+        checker.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        checker.arguments = ["-x", "m5-llama-server"]
+        let pipe = Pipe()
+        checker.standardOutput = pipe
+        try? checker.run()
+        checker.waitUntilExit()
+        let running = (checker.terminationStatus == 0)
+        DispatchQueue.main.async {
+            self.isServerRunning = running
+        }
+    }
+
+    public func toggleM5Server() {
+        if isServerRunning {
+            stopM5Server()
+        } else {
+            startM5Server()
+        }
+    }
+
+    public func startM5Server() {
+        guard !isServerRunning else { return }
+        let scriptPath = "/Users/fox/Documents/PROJECTS/M5/M5 Engines/run_m5_server.sh"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = [scriptPath]
+        
+        do {
+            try p.run()
+            self.serverProcess = p
+            self.isServerRunning = true
+        } catch {
+            NSLog("[M5 App] Failed to launch server: %@", error.localizedDescription)
+        }
+    }
+
+    public func stopM5Server() {
+        if let p = serverProcess, p.isRunning {
+            p.terminate()
+        }
+        serverProcess = nil
+        let killer = Process()
+        killer.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        killer.arguments = ["-9", "m5-llama-server", "llama-server"]
+        try? killer.run()
+        killer.waitUntilExit()
+        DispatchQueue.main.async {
+            self.isServerRunning = false
         }
     }
     
