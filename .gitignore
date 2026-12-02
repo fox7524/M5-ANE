@@ -27,6 +27,9 @@ OLD/
 OLD/**/*
 .uploads/
 
+# 4b. Vendored third-party research repos (kept locally with their own .git)
+third_party/
+
 # 5. M5 Ultimate Specific Temporary Files & IPC
 /tmp/m5_*
 /tmp/m5_tensor_stats

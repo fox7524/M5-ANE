@@ -8,7 +8,7 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN="$DIR/build/m5-llama-server"
 if [ ! -f "$BIN" ]; then
-    BIN="$DIR/../OLD/llama.cpp/build/bin/llama-server"
+    BIN="$DIR/../OLD/unusable/llama.cpp/build/bin/llama-server"
 fi
 
 MODEL="${1:-/Users/fox/.llm/LLModels/HauhauCS/Nemotron 3.5 Bolt E4B/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf}"

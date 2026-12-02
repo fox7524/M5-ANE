@@ -19,11 +19,13 @@ echo "[*] SMC Fan Controller & C++ Backend Wrapper derleniyor..."
 clang++ -c -std=c++20 -O3 -fobjc-arc "../../M5 Engines/src/smc_fan_controller.mm" -o smc_fan_controller.o -I"../../M5 Engines/include"
 clang++ -c -std=c++20 -O3 -fobjc-arc M5UltimateWrapper.mm -o M5UltimateWrapper.o -I"../../M5 Engines/include"
 
-# 2. ANE Bridge derleme
+# 2. ANE Bridge derleme (gerçek Maderix köprüsü — third_party/ANE)
 echo "[*] ANE Bridge derleniyor..."
-ANE_SRC="../../OLD/UltimateLLMStudio/ane_bridge.m"
+ANE_SRC="../../third_party/ANE/bridge/ane_bridge.m"
 if [ ! -f "$ANE_SRC" ]; then
-    ANE_SRC="../../OLD/ANE-main/bridge/ane_bridge.m"
+    echo "[-] ANE bridge kaynağı bulunamadı: $ANE_SRC"
+    echo "    Klonla: git clone https://github.com/maderix/ANE.git third_party/ANE"
+    exit 1
 fi
 clang -c -O2 -fobjc-arc -I"$(dirname "$ANE_SRC")" "$ANE_SRC" -o ane_bridge.o
 

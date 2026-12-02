@@ -110,7 +110,12 @@ M5/
 │   └── build/                  # Compiled native binaries
 ├── M5 Ultimate/
 │   └── M5UltimateApp/          # Native macOS SwiftUI MenuBar App & Daemon
-├── OLD/                        # Archived legacy prototypes & dumps (gitignored)
+├── third_party/
+│   └── ANE/                    # Vendored maderix/ANE research clone (local, gitignored)
+├── OLD/                        # Archive, split into buckets (gitignored)
+│   ├── reference/              # Worth keeping/reading (Maderix snapshot, notes, LLMEngine.mm)
+│   ├── errors/                 # Misleading/fake prototypes (DEXT mock, fake ane_bridge fork)
+│   └── unusable/               # Dead dumps (llama.cpp/mlx/m1n1 trees, LM Studio.app, saves)
 ├── THERMAL_AND_POWER_ARCHITECTURE.md # Hardware thermal & power bypass documentation
 ├── ROADMAP.md                  # Project master roadmap
 └── README.md                   # High-level architecture summary
