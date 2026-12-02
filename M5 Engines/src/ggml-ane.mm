@@ -33,11 +33,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <vector>
 
 // ------------------------------------------------------------------------------
@@ -69,16 +71,62 @@ extern "C" bool ggml_backend_is_ane_available(void) {
 // ------------------------------------------------------------------------------
 // Runtime tunables (Expectations #14)
 // ------------------------------------------------------------------------------
-static int g_max_tokens = 4096;
+// Every cap is runtime-queryable and also overridable from the environment, read
+// once at first use. A UI can still change them later through the setters.
+//   max_weights    bounds how many weights become ANE programs. Each program
+//                  bakes the whole weight matrix, so an unbounded value would
+//                  thrash the compile cache on a real model.
+//   max_weight_mb  rejects weights too large to be a sensible ANE program.
+//   selfcheck      opt-in, costs one extra host matmul on the first evaluate.
+static int  g_max_tokens    = 4096;  // largest token extent compiled (S)
+static int  g_max_weights   = 1;     // distinct weight matrices offloaded (0 = unlimited)
+static int  g_max_weight_mb = 128;   // largest single weight blob in MiB, FP16 (0 = unlimited)
+static bool g_selfcheck     = false; // verify the first ANE eval against a CPU FP32 reference
+
+static void ane_env_init_once(void) {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (const char * e = getenv("M5_ANE_MAX_TOKENS"))    { const int v = atoi(e); if (v >  0) g_max_tokens    = v; }
+        if (const char * e = getenv("M5_ANE_MAX_WEIGHTS"))   { const int v = atoi(e); if (v >= 0) g_max_weights   = v; }
+        if (const char * e = getenv("M5_ANE_MAX_WEIGHT_MB")) { const int v = atoi(e); if (v >= 0) g_max_weight_mb = v; }
+        if (const char * e = getenv("M5_ANE_SELFCHECK"))     { g_selfcheck = (e[0] == '1'); }
+    });
+}
 
 extern "C" void ggml_backend_ane_set_max_tokens(int max_tokens) {
+    ane_env_init_once();
     if (max_tokens > 0) {
         g_max_tokens = max_tokens;
     }
 }
 
 extern "C" int ggml_backend_ane_get_max_tokens(void) {
+    ane_env_init_once();
     return g_max_tokens;
+}
+
+extern "C" void ggml_backend_ane_set_max_weights(int max_weights) {
+    ane_env_init_once();
+    if (max_weights >= 0) {
+        g_max_weights = max_weights;
+    }
+}
+
+extern "C" int ggml_backend_ane_get_max_weights(void) {
+    ane_env_init_once();
+    return g_max_weights;
+}
+
+extern "C" void ggml_backend_ane_set_max_weight_mb(int max_weight_mb) {
+    ane_env_init_once();
+    if (max_weight_mb >= 0) {
+        g_max_weight_mb = max_weight_mb;
+    }
+}
+
+extern "C" int ggml_backend_ane_get_max_weight_mb(void) {
+    ane_env_init_once();
+    return g_max_weight_mb;
 }
 
 // Telemetry exposed as a proc address so the dynamically loaded plugin can be
@@ -165,6 +213,33 @@ struct AneKernel {
 static constexpr size_t kMaxCachedKernels = 8;
 static std::mutex g_cache_mu;
 static std::vector<std::unique_ptr<AneKernel>> g_cache;
+
+// ------------------------------------------------------------------------------
+// Offload cap bookkeeping (Expectations #13 / #14)
+// ------------------------------------------------------------------------------
+// Each offloaded weight becomes its own compiled ANE program, so we bound how
+// many distinct weights we accept. Once the cap is reached, further weights
+// report unsupported and the scheduler leaves them on the CPU backend. The set
+// is keyed by the weight *tensor* pointer: model weights are stable for the
+// lifetime of the backend, and the tensor exists before its data buffer is
+// allocated (the scheduler queries support before allocation), unlike w->data.
+static std::mutex g_claim_mu;
+static std::set<const void *> g_claimed_weights;
+
+static bool ane_claim_weight(const void * key) {
+    if (key == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_claim_mu);
+    if (g_claimed_weights.count(key) != 0) {
+        return true; // already accepted, idempotent across scheduler passes
+    }
+    if (g_max_weights > 0 && g_claimed_weights.size() >= (size_t) g_max_weights) {
+        return false; // cap reached -> keep this weight on the CPU backend
+    }
+    g_claimed_weights.insert(key);
+    return true;
+}
 
 static std::vector<uint16_t> ane_weights_to_fp16(const struct ggml_tensor * w) {
     const int K = (int)w->ne[0];
@@ -257,6 +332,124 @@ static bool ane_verbose(void) {
     return v == 1;
 }
 
+// ------------------------------------------------------------------------------
+// CPU FP32 reference + in-backend fallback (Expectations #11 / #13)
+// ------------------------------------------------------------------------------
+// Parity tolerance for the opt-in self-check. This is a protocol constant (an
+// FP16 rounding budget), not a hardware tunable (Expectations #14).
+static constexpr float kAneParityThreshold = 0.03f;
+
+// Compute y = A * Bᵀ for a 2D MUL_MAT node into out[M*N] (row-major, FP32),
+// using ggml's own dequantizers so the numbers match the CPU backend exactly.
+// For the node, ne[0] == N (output channels) and ne[1] == M (tokens).
+static void ane_ref_mul_mat_f32(const struct ggml_tensor * node, float * out) {
+    const struct ggml_tensor * w = node->src[0];
+    const struct ggml_tensor * x = node->src[1];
+    const int K = (int) w->ne[0];
+    const int N = (int) w->ne[1];
+    const int M = (int) x->ne[1];
+
+    std::vector<float> wf((size_t) N * K);
+    if (w->type == GGML_TYPE_F32) {
+        for (int n = 0; n < N; ++n) {
+            memcpy(wf.data() + (size_t) n * K,
+                   (const char *) w->data + (size_t) n * w->nb[1], (size_t) K * sizeof(float));
+        }
+    } else if (w->type == GGML_TYPE_F16) {
+        for (int n = 0; n < N; ++n) {
+            const uint16_t * row = (const uint16_t *) ((const char *) w->data + (size_t) n * w->nb[1]);
+            float * dst = wf.data() + (size_t) n * K;
+            for (int k = 0; k < K; ++k) { dst[k] = f16_bits_to_f32(row[k]); }
+        }
+    } else {
+        const struct ggml_type_traits * tt = ggml_get_type_traits(w->type);
+        for (int n = 0; n < N; ++n) {
+            tt->to_float((const char *) w->data + (size_t) n * w->nb[1], wf.data() + (size_t) n * K, K);
+        }
+    }
+
+    std::vector<float> xf((size_t) K);
+    for (int m = 0; m < M; ++m) {
+        const char * xrow = (const char *) x->data + (size_t) m * x->nb[1];
+        if (x->type == GGML_TYPE_F16) {
+            const uint16_t * h = (const uint16_t *) xrow;
+            for (int k = 0; k < K; ++k) { xf[k] = f16_bits_to_f32(h[k]); }
+        } else {
+            memcpy(xf.data(), xrow, (size_t) K * sizeof(float));
+        }
+        float * yrow = out + (size_t) m * N;
+        for (int n = 0; n < N; ++n) {
+            const float * wr = wf.data() + (size_t) n * K;
+            float acc = 0.0f;
+            for (int k = 0; k < K; ++k) { acc += xf[k] * wr[k]; }
+            yrow[n] = acc;
+        }
+    }
+}
+
+// Write an [M*N] FP32 buffer into a node's storage, honoring its type + strides.
+static void ane_store_f32(struct ggml_tensor * node, const float * src) {
+    const int N = (int) node->ne[0];
+    const int M = (int) node->ne[1];
+    for (int m = 0; m < M; ++m) {
+        char * yrow = (char *) node->data + (size_t) m * node->nb[1];
+        const float * s = src + (size_t) m * N;
+        if (node->type == GGML_TYPE_F16) {
+            uint16_t * h = (uint16_t *) yrow;
+            for (int n = 0; n < N; ++n) { h[n] = f32_to_f16_bits(s[n]); }
+        } else {
+            memcpy(yrow, s, (size_t) N * sizeof(float));
+        }
+    }
+}
+
+static std::atomic<bool> g_selfcheck_done{false};
+
+// Opt-in first-eval self-check (Expectations #11): compare the ANE result that is
+// already in the node against a CPU FP32 reference. On failure, log the worst
+// token/channel and replace the output with the reference so no silent garbage
+// escapes (Expectations #13).
+static void ane_selfcheck_node(struct ggml_tensor * node) {
+    const int K = (int) node->src[0]->ne[0];
+    const int N = (int) node->src[0]->ne[1];
+    const int M = (int) node->src[1]->ne[1];
+
+    std::vector<float> ref((size_t) M * N);
+    ane_ref_mul_mat_f32(node, ref.data());
+
+    float max_err = 0.0f;
+    int worst_t = -1, worst_c = -1;
+    for (int m = 0; m < M; ++m) {
+        const char * yrow = (const char *) node->data + (size_t) m * node->nb[1];
+        for (int n = 0; n < N; ++n) {
+            const float got = (node->type == GGML_TYPE_F16)
+                ? f16_bits_to_f32(((const uint16_t *) yrow)[n])
+                : ((const float *) yrow)[n];
+            const float diff = fabsf(got - ref[(size_t) m * N + n]);
+            if (diff > max_err) { max_err = diff; worst_t = m; worst_c = n; }
+        }
+    }
+
+    if (max_err < kAneParityThreshold) {
+        fprintf(stderr, "[M5 ANE] self-check OK: max_abs_error=%.6f (< %.3f), K=%d N=%d M=%d\n",
+                max_err, kAneParityThreshold, K, N, M);
+        return;
+    }
+    fprintf(stderr, "[M5 ANE] self-check FAILED: max_abs_error=%.6f (worst token=%d channel=%d); "
+                    "replacing output with CPU FP32 reference\n", max_err, worst_t, worst_c);
+    ane_store_f32(node, ref.data());
+}
+
+// Backend-internal CPU fallback: recompute the node correctly without touching
+// the ANE evaluation counter (a fallback is not an ANE run; Expectations #10).
+static void ane_mul_mat_cpu_fallback(struct ggml_tensor * node) {
+    const int N = (int) node->src[0]->ne[1];
+    const int M = (int) node->src[1]->ne[1];
+    std::vector<float> ref((size_t) M * N);
+    ane_ref_mul_mat_f32(node, ref.data());
+    ane_store_f32(node, ref.data());
+}
+
 static enum ggml_status ane_run_mul_mat(struct ggml_tensor * node) {
     struct ggml_tensor * w = node->src[0];
     struct ggml_tensor * x = node->src[1];
@@ -317,6 +510,12 @@ static enum ggml_status ane_run_mul_mat(struct ggml_tensor * node) {
         }
     }
 
+    // Opt-in numeric gate on the very first evaluate (Expectations #11). Only one
+    // eval is checked so the steady-state hot path stays untouched.
+    if (g_selfcheck && !g_selfcheck_done.exchange(true)) {
+        ane_selfcheck_node(node);
+    }
+
     return GGML_STATUS_SUCCESS;
 }
 
@@ -336,21 +535,39 @@ static void be_synchronize(ggml_backend_t backend) {
     (void)backend; // ANE evaluation is synchronous; nothing is in flight
 }
 
+// Nodes with no computation of their own: their data pointer already aliases a
+// source tensor, so executing them is a no-op. The scheduler's sub-graph for our
+// range can contain these (view ops and NONE placeholders) alongside real work.
+static bool ane_is_passthrough(enum ggml_op op) {
+    return op == GGML_OP_NONE || op == GGML_OP_VIEW || op == GGML_OP_RESHAPE ||
+           op == GGML_OP_PERMUTE || op == GGML_OP_TRANSPOSE || op == GGML_OP_CONT;
+}
+
 static enum ggml_status be_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
     (void)backend;
 
     for (int i = 0; i < cgraph->n_nodes; ++i) {
         struct ggml_tensor * node = cgraph->nodes[i];
 
+        // Skip the view/no-op nodes the scheduler includes in our range.
+        if (ane_is_passthrough(node->op)) {
+            continue;
+        }
+
         if (node->op != GGML_OP_MUL_MAT) {
-            // The scheduler must never hand us an unsupported node.
+            // The scheduler must never hand us a real compute node we did not
+            // advertise support for; failing here keeps the CPU correct.
             fprintf(stderr, "[M5 ANE] unsupported op in graph: %s\n", ggml_op_name(node->op));
             return GGML_STATUS_FAILED;
         }
 
         enum ggml_status st = ane_run_mul_mat(node);
         if (st != GGML_STATUS_SUCCESS) {
-            return st;
+            // Backend-internal CPU fallback (Expectations #13): keep the output
+            // correct and the API intact. This path never touches the ANE eval
+            // counter, so a fallback is never reported as an ANE evaluation.
+            fprintf(stderr, "[M5 ANE] ANE path failed; using in-backend CPU FP32 fallback\n");
+            ane_mul_mat_cpu_fallback(node);
         }
     }
 
@@ -489,12 +706,31 @@ static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * o
         return false;
     }
 
-    const int M = (int)x->ne[1];
+    const int K = (int) w->ne[0];
+    const int N = (int) w->ne[1];
+    const int M = (int) x->ne[1];
+
     if (M <= 0 || ane_bucket_tokens(M) > g_max_tokens) {
+        return false; // token extent cap (Expectations #13 / #14)
+    }
+
+    // Weight-size cap (Expectations #13 / #14): the ANE program bakes the whole
+    // weight matrix in as FP16, so a too-large weight is rejected up front.
+    if (g_max_weight_mb > 0) {
+        const size_t weight_bytes = (size_t) K * (size_t) N * sizeof(uint16_t);
+        if (weight_bytes > (size_t) g_max_weight_mb * 1024u * 1024u) {
+            return false;
+        }
+    }
+
+    if (!ane_probe()) {
         return false;
     }
 
-    return ane_probe();
+    // Distinct-weight cap (Expectations #13 / #14): only the first g_max_weights
+    // weight matrices are offloaded; the rest stay on the CPU backend. Idempotent
+    // across the scheduler's repeated queries for the same weight.
+    return ane_claim_weight(w);
 }
 
 // ------------------------------------------------------------------------------
@@ -538,6 +774,18 @@ static void * reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
     }
     if (strcmp(name, GGML_ANE_PROC_GET_MAX_TOKENS) == 0) {
         return (void *)ggml_backend_ane_get_max_tokens;
+    }
+    if (strcmp(name, GGML_ANE_PROC_SET_MAX_WEIGHTS) == 0) {
+        return (void *)ggml_backend_ane_set_max_weights;
+    }
+    if (strcmp(name, GGML_ANE_PROC_GET_MAX_WEIGHTS) == 0) {
+        return (void *)ggml_backend_ane_get_max_weights;
+    }
+    if (strcmp(name, GGML_ANE_PROC_SET_MAX_WEIGHT_MB) == 0) {
+        return (void *)ggml_backend_ane_set_max_weight_mb;
+    }
+    if (strcmp(name, GGML_ANE_PROC_GET_MAX_WEIGHT_MB) == 0) {
+        return (void *)ggml_backend_ane_get_max_weight_mb;
     }
     return nullptr;
 }

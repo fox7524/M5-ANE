@@ -179,6 +179,25 @@ int main(int argc, const char *argv[]) {
         check(avail_fn != nullptr,      "proc address ane_is_available resolved");
         check(avail_fn != nullptr && avail_fn(), "ane_is_available() reports ANE reachable");
 
+        // -------- 2b. Offload caps are runtime-tunable (Expectations #14) -----
+        // The backend defaults to a conservative offload budget (1 weight) so a
+        // real multi-GB model cannot thrash the ANE compile cache. This test
+        // exercises six distinct weights, so it raises the caps through the
+        // public proc addresses, proving they are adjustable at runtime.
+        auto set_max_weights   = (void (*)(int)) ggml_backend_reg_get_proc_address(reg, GGML_ANE_PROC_SET_MAX_WEIGHTS);
+        auto get_max_weights   = (int  (*)(void)) ggml_backend_reg_get_proc_address(reg, GGML_ANE_PROC_GET_MAX_WEIGHTS);
+        auto set_max_weight_mb = (void (*)(int)) ggml_backend_reg_get_proc_address(reg, GGML_ANE_PROC_SET_MAX_WEIGHT_MB);
+        auto get_max_weight_mb = (int  (*)(void)) ggml_backend_reg_get_proc_address(reg, GGML_ANE_PROC_GET_MAX_WEIGHT_MB);
+        check(set_max_weights && get_max_weights && set_max_weight_mb && get_max_weight_mb,
+              "offload-cap proc addresses resolved");
+        if (set_max_weights)   set_max_weights(0);   // 0 == unlimited distinct weights
+        if (set_max_weight_mb) set_max_weight_mb(0); // 0 == unlimited single-weight size
+        std::cout << "[*] offload caps now: max_weights="
+                  << (get_max_weights ? get_max_weights() : -1)
+                  << " (0=unlimited), max_weight_mb="
+                  << (get_max_weight_mb ? get_max_weight_mb() : -1)
+                  << " (0=unlimited)\n";
+
         // -------- 3. Device -> backend --------------------------------------
         ggml_backend_dev_t dev = ggml_backend_reg_dev_get(reg, 0);
         check(dev != nullptr, "registry exposes device index 0");
