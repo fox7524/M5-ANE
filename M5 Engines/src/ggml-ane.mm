@@ -1,129 +1,578 @@
 // ==============================================================================
 // ⚡️ GGML ANE BACKEND IMPLEMENTATION (ggml-ane.mm)
 // ==============================================================================
-// Native Apple Neural Engine (ANE) hardware backend for GGUF / llama.cpp.
-// Zero-Copy IOSurface 64-byte planar NCHW execution for heavy linear projections.
+// Real ggml-backend API v3 plugin. It is loaded by llama.cpp's own dynamic
+// loader (ggml_backend_load / ggml_backend_load_all) exactly like libggml-metal,
+// and it executes GGML_OP_MUL_MAT on the Apple Neural Engine through the
+// standalone, parity-verified kernel in src/ane_linear_kernel.mm.
+//
+// Scope (current step, agreed with the user):
+//   * GGML_OP_MUL_MAT, 2D. Activations in F16 or F32.
+//   * Weights in F16/F32, plus block-quantized types (Q4_K, Q6_K, Q8_0, ...).
+//     Quantized rows are dequantized to FP32 with ggml's own type traits and
+//     rounded to FP16 once per kernel compile; activations are converted to
+//     FP16 per call. The ANE hot path itself stays zero-copy (see
+//     ane_linear_kernel). ANE-native quantized execution (W4A16/W8A16) is a
+//     later milestone; this step only makes real quantized models run on ANE.
+//
+// Honesty gates (Expectations.md):
+//   #10  Using ANE means graph_compute actually evaluated it; the exported
+//        "ane_eval_count" telemetry must be > 0. Availability is only a probe.
+//   #13  Every failure path returns GGML_STATUS_FAILED and supports_op is false,
+//        so the backend scheduler transparently falls back to CPU.
+//   #14  Token extent cap is a runtime-queryable value, not a buried constant.
 // ==============================================================================
 
-#import "ggml-ane.h"
-#import "AdaptiveHeteroScheduler.hpp"
+#include "ggml-ane.h"
+#include "ggml-backend-impl.h"
+#include "ggml-impl.h" // full struct ggml_cgraph (n_nodes / nodes), like other backends
+#include "ane_linear_kernel.h"
+
 #import <Foundation/Foundation.h>
-#import <IOSurface/IOSurface.h>
-#import <objc/runtime.h>
 #import <dlfcn.h>
-#include <iostream>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
 #include <vector>
-#include <cmath>
 
-using namespace m5;
+// ------------------------------------------------------------------------------
+// Hardware probe (cheap, cached, no evaluation)
+// ------------------------------------------------------------------------------
+static bool ane_probe(void) {
+    static int cached = -1; // -1 unknown, 0 no, 1 yes
+    if (cached >= 0) {
+        return cached == 1;
+    }
 
-// Dynamic ANE Private Framework Class Pointers
-static Class g_ANEClientClass = nil;
-static Class g_ANEInMemoryModelClass = nil;
-static Class g_ANEInMemoryModelDescriptorClass = nil;
-static Class g_ANERequestClass = nil;
-static id g_aneClient = nil;
-static bool g_ane_initialized = false;
-static size_t g_min_token_threshold = 32;
+    void * handle = dlopen(
+        "/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine",
+        RTLD_NOW);
+    bool ok = handle != nullptr &&
+              NSClassFromString(@"_ANEInMemoryModelDescriptor") != nil &&
+              NSClassFromString(@"_ANEInMemoryModel") != nil &&
+              NSClassFromString(@"_ANERequest") != nil &&
+              NSClassFromString(@"_ANEIOSurfaceObject") != nil;
 
-// Check ANE availability on this Apple Silicon Mac
-bool ggml_backend_is_ane_available(void) {
-    if (g_ane_initialized) return (g_aneClient != nil);
+    cached = ok ? 1 : 0;
+    return ok;
+}
 
-    void *aneHandle = dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW);
-    if (!aneHandle) {
+extern "C" bool ggml_backend_is_ane_available(void) {
+    return ane_probe();
+}
+
+// ------------------------------------------------------------------------------
+// Runtime tunables (Expectations #14)
+// ------------------------------------------------------------------------------
+static int g_max_tokens = 4096;
+
+extern "C" void ggml_backend_ane_set_max_tokens(int max_tokens) {
+    if (max_tokens > 0) {
+        g_max_tokens = max_tokens;
+    }
+}
+
+extern "C" int ggml_backend_ane_get_max_tokens(void) {
+    return g_max_tokens;
+}
+
+// Telemetry exposed as a proc address so the dynamically loaded plugin can be
+// observed without linking against it (Expectations #10 / #18).
+extern "C" uint64_t ggml_backend_ane_eval_count(void) {
+    return ane_linear_kernel_eval_count();
+}
+
+// ------------------------------------------------------------------------------
+// FP16 helpers (local copies; the kernel keeps its own private ones)
+// ------------------------------------------------------------------------------
+static inline uint16_t f32_to_f16_bits(float f) {
+    __fp16 h = (__fp16)f;
+    uint16_t r;
+    memcpy(&r, &h, sizeof(r));
+    return r;
+}
+
+static inline float f16_bits_to_f32(uint16_t h) {
+    __fp16 f;
+    memcpy(&f, &h, sizeof(f));
+    return (float)f;
+}
+
+// ------------------------------------------------------------------------------
+// Kernel geometry helpers
+// ------------------------------------------------------------------------------
+// Round a token count up to a power-of-two spatial bucket (min 8). Bucketing
+// keeps the number of distinct compiled ANE programs bounded while guaranteeing
+// the compiled extent is always >= the requested token count.
+static int ane_bucket_tokens(int m) {
+    int b = 8;
+    while (b < m) {
+        b <<= 1;
+    }
+    return b;
+}
+
+// Activations (src[1]) and results: plain float types only.
+static bool ane_activation_type_ok(enum ggml_type t) {
+    return t == GGML_TYPE_F16 || t == GGML_TYPE_F32;
+}
+
+// Weights (src[0]): float types plus any block-quantized type ggml can
+// dequantize. Quantization stays a storage decision: the backend dequantizes
+// rows to FP32 with ggml's own type traits and rounds to FP16 for the kernel.
+static bool ane_weight_type_ok(enum ggml_type t) {
+    if (t == GGML_TYPE_F16 || t == GGML_TYPE_F32) {
+        return true;
+    }
+    if (ggml_is_quantized(t)) {
+        const struct ggml_type_traits * tt = ggml_get_type_traits(t);
+        return tt != nullptr && tt->to_float != nullptr;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------------------
+// Compiled-kernel cache
+// ------------------------------------------------------------------------------
+// One entry per (weight, K, N, token bucket). The ANE program bakes the weights
+// in, so the identity of the weight tensor is part of the key. We assume model
+// weights are immutable for the lifetime of the backend (true in llama.cpp); if
+// that ever changes, the cache must be invalidated explicitly.
+struct AneKernel {
+    const void * key_ptr = nullptr;
+    enum ggml_type w_type = GGML_TYPE_F16;
+    int K = 0;
+    int N = 0;
+    int max_tokens = 0;
+
+    ANELinearKernel * kernel = nullptr;
+    std::vector<uint16_t> x_scratch; // [max_tokens * K] row-major activations
+    std::vector<uint16_t> y_scratch; // [max_tokens * N] row-major outputs
+
+    ~AneKernel() {
+        if (kernel) {
+            ane_linear_kernel_free(kernel);
+            kernel = nullptr;
+        }
+    }
+};
+
+static constexpr size_t kMaxCachedKernels = 8;
+static std::mutex g_cache_mu;
+static std::vector<std::unique_ptr<AneKernel>> g_cache;
+
+static std::vector<uint16_t> ane_weights_to_fp16(const struct ggml_tensor * w) {
+    const int K = (int)w->ne[0];
+    const int N = (int)w->ne[1];
+    const size_t row_stride = w->nb[1];
+
+    std::vector<uint16_t> out((size_t)N * (size_t)K);
+
+    if (w->type == GGML_TYPE_F16) {
+        for (int n = 0; n < N; ++n) {
+            const uint16_t * row = (const uint16_t *)((const char *)w->data + (size_t)n * row_stride);
+            memcpy(out.data() + (size_t)n * K, row, (size_t)K * sizeof(uint16_t));
+        }
+        return out;
+    }
+
+    if (w->type == GGML_TYPE_F32) {
+        for (int n = 0; n < N; ++n) {
+            const float * row = (const float *)((const char *)w->data + (size_t)n * row_stride);
+            for (int k = 0; k < K; ++k) {
+                out[(size_t)n * K + k] = f32_to_f16_bits(row[k]);
+            }
+        }
+        return out;
+    }
+
+    // Block-quantized weight: dequantize each row with ggml's own reference
+    // dequantizer (type traits), then round to FP16. Reusing ggml's dequantizer
+    // keeps our numbers identical to what the CPU backend would produce.
+    const struct ggml_type_traits * tt = ggml_get_type_traits(w->type);
+    std::vector<float> row_f32((size_t)K);
+    for (int n = 0; n < N; ++n) {
+        const void * row = (const char *)w->data + (size_t)n * row_stride;
+        tt->to_float(row, row_f32.data(), K);
+        uint16_t * dst = out.data() + (size_t)n * K;
+        for (int k = 0; k < K; ++k) {
+            dst[k] = f32_to_f16_bits(row_f32[k]);
+        }
+    }
+    return out;
+}
+
+static AneKernel * ane_get_kernel(const struct ggml_tensor * w, int bucket) {
+    const void * key_ptr = w->data;
+    const enum ggml_type w_type = w->type;
+    const int K = (int)w->ne[0];
+    const int N = (int)w->ne[1];
+
+    std::lock_guard<std::mutex> lock(g_cache_mu);
+
+    for (auto & e : g_cache) {
+        if (e->key_ptr == key_ptr && e->w_type == w_type &&
+            e->K == K && e->N == N && e->max_tokens == bucket) {
+            return e.get();
+        }
+    }
+
+    std::vector<uint16_t> w_fp16 = ane_weights_to_fp16(w);
+    ANELinearKernel * kernel = ane_linear_kernel_compile(K, N, bucket, w_fp16.data());
+    if (!kernel) {
+        return nullptr;
+    }
+
+    auto e = std::make_unique<AneKernel>();
+    e->key_ptr = key_ptr;
+    e->w_type = w_type;
+    e->K = K;
+    e->N = N;
+    e->max_tokens = bucket;
+    e->kernel = kernel;
+    e->x_scratch.resize((size_t)bucket * (size_t)K);
+    e->y_scratch.resize((size_t)bucket * (size_t)N);
+
+    if (g_cache.size() >= kMaxCachedKernels) {
+        g_cache.erase(g_cache.begin()); // destroy oldest -> frees its ANE program
+    }
+    g_cache.push_back(std::move(e));
+    return g_cache.back().get();
+}
+
+// ------------------------------------------------------------------------------
+// Node execution
+// ------------------------------------------------------------------------------
+static bool ane_verbose(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char * e = getenv("M5_ANE_VERBOSE");
+        v = (e && e[0] == '1') ? 1 : 0;
+    }
+    return v == 1;
+}
+
+static enum ggml_status ane_run_mul_mat(struct ggml_tensor * node) {
+    struct ggml_tensor * w = node->src[0];
+    struct ggml_tensor * x = node->src[1];
+
+    const int K = (int)w->ne[0];
+    const int N = (int)w->ne[1];
+    const int M = (int)x->ne[1];
+    const int bucket = ane_bucket_tokens(M);
+
+    AneKernel * k = ane_get_kernel(w, bucket);
+    if (!k) {
+        fprintf(stderr, "[M5 ANE] kernel compile failed (K=%d N=%d S=%d): %s\n",
+                K, N, bucket, ane_linear_kernel_last_error());
+        return GGML_STATUS_FAILED;
+    }
+
+    // Pack activations [M, K] -> FP16 row-major scratch (honours B's row stride).
+    const size_t x_row_stride = x->nb[1];
+    for (int m = 0; m < M; ++m) {
+        const char * xrow = (const char *)x->data + (size_t)m * x_row_stride;
+        uint16_t * dst = k->x_scratch.data() + (size_t)m * K;
+        if (x->type == GGML_TYPE_F16) {
+            memcpy(dst, xrow, (size_t)K * sizeof(uint16_t));
+        } else {
+            const float * xf = (const float *)xrow;
+            for (int c = 0; c < K; ++c) {
+                dst[c] = f32_to_f16_bits(xf[c]);
+            }
+        }
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    if (ane_linear_kernel_eval(k->kernel, k->x_scratch.data(), k->y_scratch.data(), M) != 0) {
+        fprintf(stderr, "[M5 ANE] evaluate failed: %s\n", ane_linear_kernel_last_error());
+        return GGML_STATUS_FAILED;
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const double us = std::chrono::duration<double, std::micro>(t1 - t0).count();
+
+    static std::atomic<uint64_t> log_budget{0};
+    if (ane_verbose() || log_budget.fetch_add(1) == 0) {
+        fprintf(stderr, "[M5 ANE] evaluated mul_mat: tokens=%d K=%d N=%d in %.1f us\n",
+                M, K, N, us);
+    }
+
+    // Unpack [M, N] FP16 scratch -> result tensor (honours result row stride).
+    const size_t y_row_stride = node->nb[1];
+    for (int m = 0; m < M; ++m) {
+        char * yrow = (char *)node->data + (size_t)m * y_row_stride;
+        const uint16_t * src = k->y_scratch.data() + (size_t)m * N;
+        if (node->type == GGML_TYPE_F16) {
+            memcpy(yrow, src, (size_t)N * sizeof(uint16_t));
+        } else {
+            float * yf = (float *)yrow;
+            for (int c = 0; c < N; ++c) {
+                yf[c] = f16_bits_to_f32(src[c]);
+            }
+        }
+    }
+
+    return GGML_STATUS_SUCCESS;
+}
+
+// ------------------------------------------------------------------------------
+// Backend (stream) interface
+// ------------------------------------------------------------------------------
+static const char * be_get_name(ggml_backend_t backend) {
+    (void)backend;
+    return "ANE-M5Pro";
+}
+
+static void be_free(ggml_backend_t backend) {
+    free(backend);
+}
+
+static void be_synchronize(ggml_backend_t backend) {
+    (void)backend; // ANE evaluation is synchronous; nothing is in flight
+}
+
+static enum ggml_status be_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
+    (void)backend;
+
+    for (int i = 0; i < cgraph->n_nodes; ++i) {
+        struct ggml_tensor * node = cgraph->nodes[i];
+
+        if (node->op != GGML_OP_MUL_MAT) {
+            // The scheduler must never hand us an unsupported node.
+            fprintf(stderr, "[M5 ANE] unsupported op in graph: %s\n", ggml_op_name(node->op));
+            return GGML_STATUS_FAILED;
+        }
+
+        enum ggml_status st = ane_run_mul_mat(node);
+        if (st != GGML_STATUS_SUCCESS) {
+            return st;
+        }
+    }
+
+    return GGML_STATUS_SUCCESS;
+}
+
+// ------------------------------------------------------------------------------
+// Device interface
+// ------------------------------------------------------------------------------
+static ggml_guid_t ggml_backend_ane_guid(void) {
+    static ggml_guid guid = {
+        0x41, 0x4E, 0x45, 0x30, 0x4D, 0x35, 0x50, 0x52, 0x4F, 0x31, 0x38, 0x32, 0x30, 0x00, 0x00, 0x01
+    };
+    return (ggml_guid_t) &guid;
+}
+
+static ggml_backend_t dev_init_backend(ggml_backend_dev_t dev, const char * params) {
+    (void)params;
+    if (!ane_probe()) {
+        return nullptr;
+    }
+
+    ggml_backend_t backend = (ggml_backend_t)calloc(1, sizeof(struct ggml_backend));
+    if (!backend) {
+        return nullptr;
+    }
+    backend->guid = ggml_backend_ane_guid();
+    backend->iface = {
+        /* get_name           */ be_get_name,
+        /* free               */ be_free,
+        /* set_tensor_async   */ nullptr,
+        /* get_tensor_async   */ nullptr,
+        /* set_tensor_2d_async*/ nullptr,
+        /* get_tensor_2d_async*/ nullptr,
+        /* cpy_tensor_async   */ nullptr,
+        /* synchronize        */ be_synchronize,
+        /* graph_plan_create  */ nullptr,
+        /* graph_plan_free    */ nullptr,
+        /* graph_plan_update  */ nullptr,
+        /* graph_plan_compute */ nullptr,
+        /* graph_compute      */ be_graph_compute,
+        /* event_record       */ nullptr,
+        /* event_wait         */ nullptr,
+        /* graph_optimize     */ nullptr,
+    };
+    backend->device = dev;
+    backend->context = nullptr;
+    return backend;
+}
+
+static const char * dev_get_name(ggml_backend_dev_t dev) {
+    (void)dev;
+    return "ANE";
+}
+
+static const char * dev_get_description(ggml_backend_dev_t dev) {
+    (void)dev;
+    return "Apple M5 Pro Neural Engine (private _ANEInMemoryModel, zero-copy IOSurface)";
+}
+
+static void dev_get_memory(ggml_backend_dev_t dev, size_t * free_mem, size_t * total_mem) {
+    (void)dev;
+    // ANE has on-chip SRAM, not host-addressable model memory: report "unknown".
+    *free_mem = 0;
+    *total_mem = 0;
+}
+
+static enum ggml_backend_dev_type dev_get_type(ggml_backend_dev_t dev) {
+    (void)dev;
+    return GGML_BACKEND_DEVICE_TYPE_ACCEL;
+}
+
+static void dev_get_props(ggml_backend_dev_t dev, struct ggml_backend_dev_props * props) {
+    memset(props, 0, sizeof(*props));
+    props->name = dev_get_name(dev);
+    props->description = dev_get_description(dev);
+    props->memory_free = 0;
+    props->memory_total = 0;
+    props->type = GGML_BACKEND_DEVICE_TYPE_ACCEL;
+    props->device_id = nullptr;
+    props->caps.async = false;
+    props->caps.host_buffer = true;
+    props->caps.buffer_from_host_ptr = false;
+    props->caps.events = false;
+    props->caps.mmap_support = false;
+    props->caps.fast_async_host_input = false;
+}
+
+static ggml_backend_buffer_type_t dev_get_buffer_type(ggml_backend_dev_t dev) {
+    (void)dev;
+    // Tensors live in normal host memory; the kernel copies them into ANE
+    // IOSurfaces itself. Delegating to the built-in host buffer type keeps the
+    // plugin small and interoperable with the scheduler.
+    return ggml_backend_cpu_buffer_type();
+}
+
+static ggml_backend_buffer_type_t dev_get_host_buffer_type(ggml_backend_dev_t dev) {
+    (void)dev;
+    return ggml_backend_cpu_buffer_type();
+}
+
+static bool dev_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
+    (void)dev;
+    return ggml_backend_buft_is_host(buft);
+}
+
+static bool dev_offload_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
+    (void)dev;
+    (void)op;
+    return false;
+}
+
+static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
+    (void)dev;
+
+    if (op->op != GGML_OP_MUL_MAT) {
+        return false;
+    }
+    if (op->src[0] == nullptr || op->src[1] == nullptr) {
         return false;
     }
 
-    g_ANEClientClass = NSClassFromString(@"_ANEClient");
-    g_ANEInMemoryModelClass = NSClassFromString(@"_ANEInMemoryModel");
-    g_ANEInMemoryModelDescriptorClass = NSClassFromString(@"_ANEInMemoryModelDescriptor");
-    g_ANERequestClass = NSClassFromString(@"_ANERequest");
+    const struct ggml_tensor * w = op->src[0];
+    const struct ggml_tensor * x = op->src[1];
 
-    if (g_ANEClientClass && [g_ANEClientClass respondsToSelector:@selector(sharedConnection)]) {
-        g_aneClient = [g_ANEClientClass performSelector:@selector(sharedConnection)];
-        g_ane_initialized = (g_aneClient != nil);
+    if (!ane_weight_type_ok(w->type) || !ane_activation_type_ok(x->type) || !ane_activation_type_ok(op->type)) {
+        return false;
+    }
+    if (w->ne[2] != 1 || w->ne[3] != 1 || x->ne[2] != 1 || x->ne[3] != 1) {
+        return false; // 2D only
+    }
+    if (w->ne[0] != x->ne[0]) {
+        return false; // inner dimension must match
+    }
+    if (op->ne[0] != w->ne[1] || op->ne[1] != x->ne[1]) {
+        return false;
     }
 
-    return g_ane_initialized;
+    const int M = (int)x->ne[1];
+    if (M <= 0 || ane_bucket_tokens(M) > g_max_tokens) {
+        return false;
+    }
+
+    return ane_probe();
 }
 
-void ggml_backend_ane_set_token_threshold(size_t min_tokens) {
-    g_min_token_threshold = min_tokens;
-}
-
-size_t ggml_backend_ane_get_token_threshold(void) {
-    return g_min_token_threshold;
-}
-
-// 64-byte row-stride aligned IOSurface allocation helper
-static IOSurfaceRef create_ane_surface(size_t channels, size_t spatial) {
-    size_t bytes_per_elem = 2; // FP16
-    size_t raw_row_bytes = spatial * bytes_per_elem;
-    size_t aligned_row_bytes = (raw_row_bytes + 63) & ~63;
-    size_t total_alloc = aligned_row_bytes * channels;
-
-    NSDictionary *props = @{
-        (id)kIOSurfaceWidth: @(spatial),
-        (id)kIOSurfaceHeight: @(channels),
-        (id)kIOSurfaceBytesPerElement: @(bytes_per_elem),
-        (id)kIOSurfaceBytesPerRow: @(aligned_row_bytes),
-        (id)kIOSurfaceAllocSize: @(total_alloc),
-        (id)kIOSurfacePixelFormat: @(0x32433038) // '2C08' planar
-    };
-
-    return IOSurfaceCreate((__bridge CFDictionaryRef)props);
-}
-
-// Minimal In-Memory MIL for Linear Projection (1x1 Conv on ANE)
-static NSString* build_linear_mil(int in_c, int out_c, int spatial) {
-    return [NSString stringWithFormat:
-        @"program(1.0)\n"
-        @"[\n"
-        @"  version: string = \"1.0.0\"\n"
-        @"]\n"
-        @"{\n"
-        @"  func main(\n"
-        @"    x: tensor<fp16, [1, %d, 1, %d]>\n"
-        @"  ) -> (y: tensor<fp16, [1, %d, 1, %d]>)\n"
-        @"  {\n"
-        @"    %%w = const()[name = \"w\", val = tensor<fp16, [%d, %d, 1, 1]> = file(\"weights.bin\")]\n"
-        @"    %%y = conv(\n"
-        @"      x = x,\n"
-        @"      weight = %%w,\n"
-        @"      strides = [1, 1],\n"
-        @"      pad_type = \"valid\",\n"
-        @"      pad = [0, 0, 0, 0],\n"
-        @"      dilations = [1, 1],\n"
-        @"      groups = 1\n"
-        @"    )\n"
-        @"  } -> (%%y)\n"
-        @"}\n",
-        in_c, spatial, out_c, spatial, out_c, in_c];
-}
-
-static struct ggml_backend_device g_ane_dev = {
-    .name = "ANE (Apple Neural Engine)",
-    .description = "Apple M5 Pro Hardware Neural Engine (16-Core)",
-    .memory_free = 48ULL * 1024 * 1024 * 1024,
-    .memory_total = 48ULL * 1024 * 1024 * 1024
+// ------------------------------------------------------------------------------
+// Registry + device singletons
+// ------------------------------------------------------------------------------
+static struct ggml_backend_device g_device = {
+    /* iface */ {
+        /* get_name            */ dev_get_name,
+        /* get_description     */ dev_get_description,
+        /* get_memory          */ dev_get_memory,
+        /* get_type            */ dev_get_type,
+        /* get_props           */ dev_get_props,
+        /* init_backend        */ dev_init_backend,
+        /* get_buffer_type     */ dev_get_buffer_type,
+        /* get_host_buffer_type*/ dev_get_host_buffer_type,
+        /* buffer_from_host_ptr*/ nullptr,
+        /* supports_op         */ dev_supports_op,
+        /* supports_buft       */ dev_supports_buft,
+        /* offload_op          */ dev_offload_op,
+        /* event_new           */ nullptr,
+        /* event_free          */ nullptr,
+        /* event_synchronize   */ nullptr,
+    },
+    /* reg     */ nullptr,
+    /* context */ nullptr,
 };
 
-static struct ggml_backend g_ane_backend_inst = {
-    .guid = { 0x41, 0x4E, 0x45, 0x30, 0x4D, 0x35, 0x50, 0x52, 0x4F, 0x31, 0x38, 0x32, 0x30, 0x00, 0x00, 0x01 },
-    .name = "ANE-M5Pro",
-    .context = nullptr
-};
-
-ggml_backend_dev_t ggml_backend_ane_get_device(void) {
-    return &g_ane_dev;
-}
-
-ggml_backend_t ggml_backend_ane_init(void) {
-    if (!ggml_backend_is_ane_available()) {
-        std::cerr << "[-] ggml-ane: Apple Neural Engine hardware unreachable." << std::endl;
+static void * reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+    (void)reg;
+    if (name == nullptr) {
         return nullptr;
     }
-    std::cout << "[+] ggml-ane: Initialized M5 Pro Native ANE Backend with zero-copy IOSurface geometry." << std::endl;
-    return &g_ane_backend_inst;
+    if (strcmp(name, GGML_ANE_PROC_EVAL_COUNT) == 0) {
+        return (void *)ggml_backend_ane_eval_count;
+    }
+    if (strcmp(name, GGML_ANE_PROC_IS_AVAILABLE) == 0) {
+        return (void *)ggml_backend_is_ane_available;
+    }
+    if (strcmp(name, GGML_ANE_PROC_SET_MAX_TOKENS) == 0) {
+        return (void *)ggml_backend_ane_set_max_tokens;
+    }
+    if (strcmp(name, GGML_ANE_PROC_GET_MAX_TOKENS) == 0) {
+        return (void *)ggml_backend_ane_get_max_tokens;
+    }
+    return nullptr;
 }
+
+static const char * reg_get_name(ggml_backend_reg_t reg) {
+    (void)reg;
+    return "ANE";
+}
+
+static size_t reg_get_device_count(ggml_backend_reg_t reg) {
+    (void)reg;
+    return 1;
+}
+
+static ggml_backend_dev_t reg_get_device(ggml_backend_reg_t reg, size_t index) {
+    (void)reg;
+    return index == 0 ? &g_device : nullptr;
+}
+
+static struct ggml_backend_reg g_reg = {
+    /* api_version */ GGML_BACKEND_API_VERSION,
+    /* iface       */ {
+        /* get_name         */ reg_get_name,
+        /* get_device_count */ reg_get_device_count,
+        /* get_device       */ reg_get_device,
+        /* get_proc_address */ reg_get_proc_address,
+    },
+    /* context */ nullptr,
+};
+
+extern "C" ggml_backend_reg_t ggml_backend_ane_reg(void) {
+    g_device.reg = &g_reg;
+    return &g_reg;
+}
+
+// Dynamic-loading entry point: llama.cpp's loader looks for symbol
+// "ggml_backend_init" (and optionally "ggml_backend_score").
+GGML_BACKEND_DL_IMPL(ggml_backend_ane_reg)

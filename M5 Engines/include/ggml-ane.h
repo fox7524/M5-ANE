@@ -1,50 +1,52 @@
 // ==============================================================================
 // ⚡️ GGML ANE BACKEND HEADER (ggml-ane.h)
 // ==============================================================================
-// Native Apple Neural Engine (ANE) hardware backend for llama.cpp / GGUF.
-// Provides zero-copy IOSurface planar 4D NCHW execution for heavy linear projections.
+// Native Apple Neural Engine (ANE) backend plugin for ggml / llama.cpp.
+//
+// This header is the single public surface of libggml-ane.dylib. It exposes:
+//   * the backend registry entry point (for static registration), which is also
+//     the target of GGML_BACKEND_DL_IMPL's ggml_backend_init(), and
+//   * a cheap hardware reachability probe.
+//
+// Real ANE work happens in ggml_backend_i::graph_compute, which routes
+// GGML_OP_MUL_MAT to the verified ANE linear kernel (include/ane_linear_kernel.h).
+//
+// Evaluation proof (Expectations.md #10) is deliberately NOT claimed by
+// ggml_backend_is_ane_available(): a reachable framework is not proof. The
+// process-wide evaluate counter is exported through the registry as the
+// "ane_eval_count" proc address and must be > 0 before ANE is considered used.
 // ==============================================================================
 
 #pragma once
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#include "ggml-backend.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef uint8_t ggml_guid_t[16];
+// Backend registry entry point. llama.cpp's dynamic loader calls this indirectly
+// through ggml_backend_init() when it dlopen()s libggml-ane.dylib.
+GGML_API ggml_backend_reg_t ggml_backend_ane_reg(void);
 
-struct ggml_backend_device {
-    const char * name;
-    const char * description;
-    size_t memory_free;
-    size_t memory_total;
-};
+// Cheap hardware probe: resolves the private AppleNeuralEngine framework and the
+// private classes the kernel needs. true means "reachable", NOT "evaluated".
+GGML_API bool ggml_backend_is_ane_available(void);
 
-struct ggml_backend {
-    ggml_guid_t guid;
-    const char * name;
-    void * context;
-};
+// Largest token (spatial S) extent the backend is willing to compile a kernel
+// for. mul_mat ops with more rows than this report unsupported and the scheduler
+// falls back to the CPU backend (Expectations.md #13). Runtime-queryable, not a
+// buried constant (Expectations.md #14).
+GGML_API void ggml_backend_ane_set_max_tokens(int max_tokens);
+GGML_API int  ggml_backend_ane_get_max_tokens(void);
 
-typedef struct ggml_backend_device * ggml_backend_dev_t;
-typedef struct ggml_backend * ggml_backend_t;
-
-// Checks whether Apple Neural Engine hardware is reachable on this Mac
-bool ggml_backend_is_ane_available(void);
-
-// Initializes and returns the native ANE backend instance
-ggml_backend_t ggml_backend_ane_init(void);
-
-// Returns ANE backend device descriptor
-ggml_backend_dev_t ggml_backend_ane_get_device(void);
-
-// ANE Backend configuration
-void ggml_backend_ane_set_token_threshold(size_t min_tokens);
-size_t ggml_backend_ane_get_token_threshold(void);
+// Proc-address names exposed via ggml_backend_reg_get_proc_address(), so callers
+// that only have the dynamically loaded registry (no direct linking) can reach
+// the telemetry and tunables.
+#define GGML_ANE_PROC_EVAL_COUNT      "ane_eval_count"     // uint64_t (*)(void)
+#define GGML_ANE_PROC_IS_AVAILABLE    "ane_is_available"   // bool (*)(void)
+#define GGML_ANE_PROC_SET_MAX_TOKENS  "ane_set_max_tokens" // void (*)(int)
+#define GGML_ANE_PROC_GET_MAX_TOKENS  "ane_get_max_tokens" // int (*)(void)
 
 #ifdef __cplusplus
 }
