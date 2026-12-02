@@ -683,54 +683,66 @@ static bool dev_offload_op(ggml_backend_dev_t dev, const struct ggml_tensor * op
 static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
     (void)dev;
 
-    if (op->op != GGML_OP_MUL_MAT) {
-        return false;
-    }
-    if (op->src[0] == nullptr || op->src[1] == nullptr) {
-        return false;
-    }
+    const char * reason = nullptr;
+    const struct ggml_tensor * w = nullptr;
+    const struct ggml_tensor * x = nullptr;
 
-    const struct ggml_tensor * w = op->src[0];
-    const struct ggml_tensor * x = op->src[1];
+    do {
+        if (op->op != GGML_OP_MUL_MAT) { reason = "not MUL_MAT"; break; }
+        if (op->src[0] == nullptr || op->src[1] == nullptr) { reason = "null src"; break; }
 
-    if (!ane_weight_type_ok(w->type) || !ane_activation_type_ok(x->type) || !ane_activation_type_ok(op->type)) {
-        return false;
-    }
-    if (w->ne[2] != 1 || w->ne[3] != 1 || x->ne[2] != 1 || x->ne[3] != 1) {
-        return false; // 2D only
-    }
-    if (w->ne[0] != x->ne[0]) {
-        return false; // inner dimension must match
-    }
-    if (op->ne[0] != w->ne[1] || op->ne[1] != x->ne[1]) {
-        return false;
-    }
+        w = op->src[0];
+        x = op->src[1];
 
-    const int K = (int) w->ne[0];
-    const int N = (int) w->ne[1];
-    const int M = (int) x->ne[1];
-
-    if (M <= 0 || ane_bucket_tokens(M) > g_max_tokens) {
-        return false; // token extent cap (Expectations #13 / #14)
-    }
-
-    // Weight-size cap (Expectations #13 / #14): the ANE program bakes the whole
-    // weight matrix in as FP16, so a too-large weight is rejected up front.
-    if (g_max_weight_mb > 0) {
-        const size_t weight_bytes = (size_t) K * (size_t) N * sizeof(uint16_t);
-        if (weight_bytes > (size_t) g_max_weight_mb * 1024u * 1024u) {
-            return false;
+        if (!ane_weight_type_ok(w->type))        { reason = "weight type";     break; }
+        if (!ane_activation_type_ok(x->type))    { reason = "activation type"; break; }
+        if (!ane_activation_type_ok(op->type))   { reason = "output type";     break; }
+        if (w->ne[2] != 1 || w->ne[3] != 1 || x->ne[2] != 1 || x->ne[3] != 1) {
+            reason = "not 2D"; break;
         }
-    }
+        if (w->ne[0] != x->ne[0])                { reason = "inner dim"; break; }
+        if (op->ne[0] != w->ne[1] || op->ne[1] != x->ne[1]) { reason = "ne mismatch"; break; }
 
-    if (!ane_probe()) {
+        const int K = (int) w->ne[0];
+        const int N = (int) w->ne[1];
+        const int M = (int) x->ne[1];
+
+        if (M <= 0 || ane_bucket_tokens(M) > g_max_tokens) { reason = "token cap"; break; }
+
+        // Weight-size cap (Expectations #13 / #14): the ANE program bakes the
+        // whole weight matrix in as FP16, so a too-large weight is rejected up front.
+        if (g_max_weight_mb > 0) {
+            const size_t weight_bytes = (size_t) K * (size_t) N * sizeof(uint16_t);
+            if (weight_bytes > (size_t) g_max_weight_mb * 1024u * 1024u) { reason = "weight cap"; break; }
+        }
+
+        if (!ane_probe()) { reason = "probe"; break; }
+
+        // Distinct-weight cap (Expectations #13 / #14): only the first
+        // g_max_weights weight matrices are offloaded; the rest stay on the CPU
+        // backend. Idempotent across the scheduler's repeated queries.
+        if (!ane_claim_weight(w)) { reason = "claim cap"; break; }
+    } while (0);
+
+    if (reason != nullptr) {
+        static const int diag_budget = getenv("M5_ANE_DIAG") ? 512 : 0;
+        static std::atomic<int> diag_used{0};
+        // Skip leaf tensors (op == NONE): llama.cpp queries those during load to
+        // pick a weight buffer type; they are not the MUL_MATs we care about.
+        if (op->op != GGML_OP_NONE && diag_budget > 0 && diag_used.fetch_add(1) < diag_budget) {
+            fprintf(stderr, "[M5 ANE][diag] decline: %-16s op=%s w_type=%s x_type=%s "
+                    "w=[%lld,%lld,%lld,%lld] x=[%lld,%lld,%lld,%lld]\n",
+                    reason, ggml_op_name(op->op),
+                    w ? ggml_type_name(w->type) : "-",
+                    x ? ggml_type_name(x->type) : "-",
+                    w ? (long long) w->ne[0] : 0LL, w ? (long long) w->ne[1] : 0LL,
+                    w ? (long long) w->ne[2] : 0LL, w ? (long long) w->ne[3] : 0LL,
+                    x ? (long long) x->ne[0] : 0LL, x ? (long long) x->ne[1] : 0LL,
+                    x ? (long long) x->ne[2] : 0LL, x ? (long long) x->ne[3] : 0LL);
+        }
         return false;
     }
-
-    // Distinct-weight cap (Expectations #13 / #14): only the first g_max_weights
-    // weight matrices are offloaded; the rest stay on the CPU backend. Idempotent
-    // across the scheduler's repeated queries for the same weight.
-    return ane_claim_weight(w);
+    return true;
 }
 
 // ------------------------------------------------------------------------------
