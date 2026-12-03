@@ -43,6 +43,8 @@ clang++ -O3 -std=c++20 -fobjc-arc \
     -L"$GGML_LIB" -lggml-base \
     -Wl,-rpath,"$GGML_LIB" \
     -o "build/libggml-ane.dylib"
+install_name_tool -change "@rpath/libggml-base.1.dylib" "@rpath/libggml-base.dylib" "build/libggml-ane.dylib" 2>/dev/null || true
+codesign -f -s - "build/libggml-ane.dylib" 2>/dev/null || true
 echo "[+] Built: build/libggml-ane.dylib"
 
 echo "[*] (2/2) Building verification test tests/test_ggml_ane_backend ..."

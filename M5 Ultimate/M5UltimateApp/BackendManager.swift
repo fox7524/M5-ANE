@@ -257,11 +257,15 @@ public class BackendManager: ObservableObject {
         for backendsPath in candidatePaths {
             guard let subdirs = try? fm.contentsOfDirectory(atPath: backendsPath) else { continue }
             for dir in subdirs {
-                let patchedPath = "\(backendsPath)/\(dir)/llama-server.patched"
+                if !dir.hasPrefix("llama.cpp-") { continue }
                 let origPath = "\(backendsPath)/\(dir)/llama-server.orig"
-                if fm.fileExists(atPath: patchedPath) || fm.fileExists(atPath: origPath) {
-                    injected = true
-                    break
+                let serverPath = "\(backendsPath)/\(dir)/llama-server"
+                if fm.fileExists(atPath: origPath) && fm.fileExists(atPath: serverPath) {
+                    if let content = try? String(contentsOfFile: serverPath, encoding: .utf8),
+                       content.contains("GGML_BACKEND_PATH") {
+                        injected = true
+                        break
+                    }
                 }
             }
             if injected { break }
@@ -269,7 +273,7 @@ public class BackendManager: ObservableObject {
         
         DispatchQueue.main.async {
             self.isLMStudioInjected = injected
-            self.injectionStatusText = injected ? "M5 Hook Enjekte Edildi (Aktif)" : "LM Studio Orijinal (Hook Yok)"
+            self.injectionStatusText = injected ? "M5 ANE+GPU Aktif" : "LM Studio Orijinal (Stok)"
         }
     }
 

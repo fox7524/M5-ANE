@@ -60,10 +60,10 @@ struct ContentView: View {
                 
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(backend.isLMStudioInjected ? "M5 Hook Aktif" : "Orijinal İkili")
+                        Text(backend.isLMStudioInjected ? "M5 ANE+GPU Aktif" : "LM Studio Orijinal")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.white)
-                        Text(backend.isLMStudioInjected ? "Metal interceptor devrede" : "Henüz inject edilmedi")
+                        Text(backend.isLMStudioInjected ? "ANE+Metal hibrit devrede" : "Stok çalışma modu")
                             .font(.system(size: 9))
                             .foregroundColor(.gray)
                     }

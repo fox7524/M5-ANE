@@ -79,7 +79,7 @@ extern "C" bool ggml_backend_is_ane_available(void) {
 //   max_weight_mb  rejects weights too large to be a sensible ANE program.
 //   selfcheck      opt-in, costs one extra host matmul on the first evaluate.
 static int  g_max_tokens    = 4096;  // largest token extent compiled (S)
-static int  g_max_weights   = 1;     // distinct weight matrices offloaded (0 = unlimited)
+static int  g_max_weights   = 0;     // distinct weight matrices offloaded (0 = unlimited)
 static int  g_max_weight_mb = 128;   // largest single weight blob in MiB, FP16 (0 = unlimited)
 static bool g_selfcheck     = false; // verify the first ANE eval against a CPU FP32 reference
 
@@ -210,7 +210,7 @@ struct AneKernel {
     }
 };
 
-static constexpr size_t kMaxCachedKernels = 8;
+static constexpr size_t kMaxCachedKernels = 64;
 static std::mutex g_cache_mu;
 static std::vector<std::unique_ptr<AneKernel>> g_cache;
 
@@ -230,11 +230,14 @@ static bool ane_claim_weight(const void * key) {
     if (key == nullptr) {
         return false;
     }
+    if (g_max_weights <= 0) {
+        return true; // 0 = unlimited
+    }
     std::lock_guard<std::mutex> lock(g_claim_mu);
     if (g_claimed_weights.count(key) != 0) {
         return true; // already accepted, idempotent across scheduler passes
     }
-    if (g_max_weights > 0 && g_claimed_weights.size() >= (size_t) g_max_weights) {
+    if (g_claimed_weights.size() >= (size_t) g_max_weights) {
         return false; // cap reached -> keep this weight on the CPU backend
     }
     g_claimed_weights.insert(key);
@@ -671,24 +674,35 @@ static ggml_backend_buffer_type_t dev_get_host_buffer_type(ggml_backend_dev_t de
 
 static bool dev_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
     (void)dev;
-    return ggml_backend_buft_is_host(buft);
+    if (ggml_backend_buft_is_host(buft)) {
+        return true;
+    }
+    const char * name = ggml_backend_buft_name(buft);
+    if (name && (strncmp(name, "Metal", 5) == 0 || strncmp(name, "MTL", 3) == 0)) {
+        return true;
+    }
+    return false;
 }
 
+static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op);
+
 static bool dev_offload_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
-    (void)dev;
-    (void)op;
-    return false;
+    return dev_supports_op(dev, op);
 }
 
 static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
     (void)dev;
+
+    // Immediately reject non-MUL_MAT without polluting diagnostic logs or budgets
+    if (!op || op->op != GGML_OP_MUL_MAT) {
+        return false;
+    }
 
     const char * reason = nullptr;
     const struct ggml_tensor * w = nullptr;
     const struct ggml_tensor * x = nullptr;
 
     do {
-        if (op->op != GGML_OP_MUL_MAT) { reason = "not MUL_MAT"; break; }
         if (op->src[0] == nullptr || op->src[1] == nullptr) { reason = "null src"; break; }
 
         w = op->src[0];
@@ -718,21 +732,17 @@ static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * o
 
         if (!ane_probe()) { reason = "probe"; break; }
 
-        // Distinct-weight cap (Expectations #13 / #14): only the first
-        // g_max_weights weight matrices are offloaded; the rest stay on the CPU
-        // backend. Idempotent across the scheduler's repeated queries.
+        // Distinct-weight cap (Expectations #13 / #14): bounds offloaded weights
         if (!ane_claim_weight(w)) { reason = "claim cap"; break; }
     } while (0);
 
     if (reason != nullptr) {
-        static const int diag_budget = getenv("M5_ANE_DIAG") ? 512 : 0;
+        static const int diag_budget = getenv("M5_ANE_DIAG") ? 256 : 0;
         static std::atomic<int> diag_used{0};
-        // Skip leaf tensors (op == NONE): llama.cpp queries those during load to
-        // pick a weight buffer type; they are not the MUL_MATs we care about.
-        if (op->op != GGML_OP_NONE && diag_budget > 0 && diag_used.fetch_add(1) < diag_budget) {
-            fprintf(stderr, "[M5 ANE][diag] decline: %-16s op=%s w_type=%s x_type=%s "
+        if (diag_budget > 0 && diag_used.fetch_add(1) < diag_budget) {
+            fprintf(stderr, "[M5 ANE][diag] decline MUL_MAT: %-16s w_type=%s x_type=%s "
                     "w=[%lld,%lld,%lld,%lld] x=[%lld,%lld,%lld,%lld]\n",
-                    reason, ggml_op_name(op->op),
+                    reason,
                     w ? ggml_type_name(w->type) : "-",
                     x ? ggml_type_name(x->type) : "-",
                     w ? (long long) w->ne[0] : 0LL, w ? (long long) w->ne[1] : 0LL,
@@ -741,6 +751,17 @@ static bool dev_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * o
                     x ? (long long) x->ne[2] : 0LL, x ? (long long) x->ne[3] : 0LL);
         }
         return false;
+    }
+
+    static const int accept_budget = getenv("M5_ANE_DIAG") ? 64 : 0;
+    static std::atomic<int> accept_diag_used{0};
+    if (accept_budget > 0 && accept_diag_used.fetch_add(1) < accept_budget) {
+        fprintf(stderr, "[M5 ANE][diag] ACCEPT MUL_MAT: w_type=%s x_type=%s "
+                "w=[%lld,%lld] x=[%lld,%lld]\n",
+                w ? ggml_type_name(w->type) : "-",
+                x ? ggml_type_name(x->type) : "-",
+                w ? (long long) w->ne[0] : 0LL, w ? (long long) w->ne[1] : 0LL,
+                x ? (long long) x->ne[0] : 0LL, x ? (long long) x->ne[1] : 0LL);
     }
     return true;
 }
