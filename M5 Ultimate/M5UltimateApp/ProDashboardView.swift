@@ -142,6 +142,15 @@ struct ProDashboardView: View {
                             .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
                     }
 
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(backend.discoveredPeerCount > 0 ? Color.green : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(backend.discoveredPeerInfo)
+                            .font(.system(size: 8.5, design: .monospaced))
+                            .foregroundColor(.gray.opacity(0.9))
+                    }
+
                     Picker("", selection: $backend.clusterModeIndex) {
                         Text("TP").tag(0)
                         Text("Pipeline").tag(1)

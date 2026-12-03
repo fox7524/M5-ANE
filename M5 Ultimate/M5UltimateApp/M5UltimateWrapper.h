@@ -25,5 +25,9 @@
                                       engine:(int)engineId
                                    modelPath:(NSString *)modelPath
                                  totalLayers:(NSInteger)layers;
++ (void)startClusterDiscoveryWithPort:(int)port;
++ (void)stopClusterDiscovery;
++ (int)getDiscoveredPeerCount;
++ (NSDictionary *)getDiscoveredPeerAtIndex:(int)index;
 
 @end

@@ -1,6 +1,7 @@
 #import "M5UltimateWrapper.h"
 #import "../../M5 Engines/include/smc_fan_controller.h"
 #import "../../M5 Engines/include/m5_cluster_coordinator.h"
+#import "../../M5 Engines/include/m5_cluster_discovery.h"
 #import <IOKit/IOKitLib.h>
 #include <thread>
 #include <atomic>
@@ -101,6 +102,35 @@ void spoofLoop() {
         @"primary_cmd": [NSString stringWithUTF8String:p_cmd],
         @"secondary_cmd": [NSString stringWithUTF8String:s_cmd]
     };
+}
+
++ (void)startClusterDiscoveryWithPort:(int)port {
+    m5_cluster_discovery_start((uint16_t)port, "Apple M5 Pro", 48);
+}
+
++ (void)stopClusterDiscovery {
+    m5_cluster_discovery_stop();
+}
+
++ (int)getDiscoveredPeerCount {
+    return m5_cluster_discovery_get_peer_count();
+}
+
++ (NSDictionary *)getDiscoveredPeerAtIndex:(int)index {
+    m5_peer_node_t peer;
+    if (m5_cluster_discovery_get_peer(index, &peer) == 0) {
+        return @{
+            @"name": [NSString stringWithUTF8String:peer.name],
+            @"ip": [NSString stringWithUTF8String:peer.ip],
+            @"port": @(peer.port),
+            @"soc": [NSString stringWithUTF8String:peer.soc_name],
+            @"ram": @(peer.total_ram_gb),
+            @"free_ram": @(peer.free_ram_gb),
+            @"bandwidth": @(peer.bandwidth_gbps),
+            @"is_tb": @(peer.is_thunderbolt)
+        };
+    }
+    return nil;
 }
 
 @end

@@ -144,6 +144,8 @@ public class BackendManager: ObservableObject {
     @Published public var clusterPrimaryCmd: String = ""
     @Published public var clusterSecondaryCmd: String = ""
     @Published public var clusterStatusText: String = "Thunderbolt 5 / 10GbE Hazır"
+    @Published public var discoveredPeerCount: Int = 0
+    @Published public var discoveredPeerInfo: String = "Ağdaki diğer Mac'ler taranıyor..."
     
     private var telemetryTimer: Timer?
     private var benchmarkProcess: Process?
@@ -170,6 +172,7 @@ public class BackendManager: ObservableObject {
             M5UltimateWrapper.setHighPowerShield(true)
         }
 
+        M5UltimateWrapper.startClusterDiscovery(withPort: 50052)
         updateClusterPlan()
         startTelemetryLoop()
     }
@@ -263,6 +266,22 @@ public class BackendManager: ObservableObject {
                 }
             }
             close(telemetryFd)
+        }
+
+        // 6. Check Multi-Mac Bonjour Peer Discovery
+        let pCount = Int(M5UltimateWrapper.getDiscoveredPeerCount())
+        DispatchQueue.main.async {
+            self.discoveredPeerCount = pCount
+            if pCount > 0, let peer = M5UltimateWrapper.getDiscoveredPeer(at: 0) {
+                let name = peer["name"] as? String ?? "Apple Silicon Mac"
+                let soc = peer["soc"] as? String ?? "Apple Silicon"
+                let ram = peer["ram"] as? Int ?? 0
+                let isTb = (peer["is_tb"] as? Bool) ?? false
+                let link = isTb ? "Thunderbolt 80Gbps" : "LAN"
+                self.discoveredPeerInfo = "1 Mac Bağlı: \(name) (\(soc), \(ram)GB RAM) - \(link)"
+            } else {
+                self.discoveredPeerInfo = "Ağdaki diğer Mac'ler dinleniyor (Bonjour)..."
+            }
         }
     }
 
