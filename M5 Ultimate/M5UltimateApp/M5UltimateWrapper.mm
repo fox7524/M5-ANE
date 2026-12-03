@@ -2,6 +2,7 @@
 #import "../../M5 Engines/include/smc_fan_controller.h"
 #import "../../M5 Engines/include/m5_cluster_coordinator.h"
 #import "../../M5 Engines/include/m5_cluster_discovery.h"
+#import "../../M5 Engines/include/m5_tflops_benchmark.h"
 #import <IOKit/IOKitLib.h>
 #include <thread>
 #include <atomic>
@@ -131,6 +132,32 @@ void spoofLoop() {
         };
     }
     return nil;
+}
+
++ (void)startTFlopsBenchmarkWithMode:(int)mode durationSec:(int)sec {
+    m5_tflops_benchmark_start((uint32_t)mode, sec);
+}
+
++ (void)stopTFlopsBenchmark {
+    m5_tflops_benchmark_stop();
+}
+
++ (NSDictionary *)getTFlopsBenchmarkStatus {
+    m5_benchmark_status_t status;
+    m5_tflops_benchmark_get_status(&status);
+    return @{
+        @"is_running": @(status.is_running),
+        @"is_completed": @(status.is_completed),
+        @"progress": @(status.progress),
+        @"remaining_sec": @(status.remaining_sec),
+        @"elapsed_sec": @(status.elapsed_sec),
+        @"gpu_tflops": @(status.gpu_tflops),
+        @"ane_tflops": @(status.ane_tflops),
+        @"total_tflops": @(status.total_tflops),
+        @"total_iterations": @(status.total_iterations),
+        @"active_mode": @(status.active_mode),
+        @"mode_name": [NSString stringWithUTF8String:status.mode_name ? status.mode_name : ""]
+    };
 }
 
 @end

@@ -320,34 +320,134 @@ struct ProDashboardView: View {
                 
                 Spacer()
                 
-                // Action Buttons
-                HStack(spacing: 8) {
-                    Button(action: {
-                        backend.runHardwareBenchmark()
-                    }) {
-                        Text(backend.isBenchmarking ? "Donanım Ölçülüyor..." : "Donanım Doğrulama Testi")
+                // ⚡️ 60-Second Real-Time TFLOPS Stress Benchmark
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("TFLOPS STRES TESTİ (1 DAKİKA)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.gray)
+                        Spacer()
+                        Text(backend.selectedMode.name.uppercased())
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                    }
+
+                    // 3-Way TFLOPS Readout (ANE / GPU / TOTAL)
+                    HStack(spacing: 8) {
+                        VStack(spacing: 2) {
+                            Text("GPU")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundColor(.gray)
+                            Text(String(format: "%.2f", backend.benchmarkGpuTFlops))
+                                .font(.system(size: 14, weight: .black, design: .monospaced))
+                                .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                            Text("TFLOPS")
+                                .font(.system(size: 7.5, design: .monospaced))
+                                .foregroundColor(.gray)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.03))
+                        .cornerRadius(5)
+
+                        VStack(spacing: 2) {
+                            Text("ANE")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundColor(.gray)
+                            Text(String(format: "%.2f", backend.benchmarkAneTFlops))
+                                .font(.system(size: 14, weight: .black, design: .monospaced))
+                                .foregroundColor(.purple)
+                            Text("TFLOPS")
+                                .font(.system(size: 7.5, design: .monospaced))
+                                .foregroundColor(.gray)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.03))
+                        .cornerRadius(5)
+
+                        VStack(spacing: 2) {
+                            Text("TOPLAM")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundColor(.gray)
+                            Text(String(format: "%.2f", backend.benchmarkTotalTFlops))
+                                .font(.system(size: 14, weight: .black, design: .monospaced))
+                                .foregroundColor(backend.benchmarkCompleted ? Color.green : .white)
+                            Text("TFLOPS")
+                                .font(.system(size: 7.5, design: .monospaced))
+                                .foregroundColor(.gray)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.03))
+                        .cornerRadius(5)
+                    }
+
+                    // Progress Bar & Countdown
+                    if backend.isBenchmarking {
+                        VStack(spacing: 4) {
+                            GeometryReader { g in
+                                ZStack(alignment: .leading) {
+                                    Rectangle().fill(Color.white.opacity(0.1))
+                                    Rectangle()
+                                        .fill(LinearGradient(colors: [Color(red: 0.0, green: 0.88, blue: 0.95), .purple], startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: max(4, g.size.width * CGFloat(backend.benchmarkProgress)))
+                                }
+                            }
+                            .frame(height: 5)
+                            .cornerRadius(2.5)
+
+                            HStack {
+                                Text("Kalan: \(backend.benchmarkRemainingSec) sn")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(.orange)
+                                Spacer()
+                                Text("İterasyon: \(backend.benchmarkTotalIterations)")
+                                    .font(.system(size: 8.5, design: .monospaced))
+                                    .foregroundColor(.gray)
+                            }
+                        }
+                    }
+
+                    // Action Controls
+                    HStack(spacing: 8) {
+                        Button(action: {
+                            if backend.isBenchmarking {
+                                backend.cancelBenchmark()
+                            } else {
+                                backend.startOneMinuteBenchmark()
+                            }
+                        }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: backend.isBenchmarking ? "stop.fill" : "play.fill")
+                                Text(backend.isBenchmarking ? "Testi Durdur" : (backend.benchmarkCompleted ? "Testi Yeniden Başlat (60 sn)" : "1 Dk TFLOPS Testini Başlat"))
+                            }
                             .font(.system(size: 11, weight: .bold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.06))
-                            .foregroundColor(.white)
+                            .background(backend.isBenchmarking ? Color.orange.opacity(0.25) : Color.white.opacity(0.06))
+                            .foregroundColor(backend.isBenchmarking ? .orange : .white)
                             .cornerRadius(5)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .stroke(backend.isBenchmarking ? Color.orange : Color.white.opacity(0.1), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: {
+                            backend.cleanupAndExit()
+                        }) {
+                            Text("Çıkış")
+                                .font(.system(size: 11, weight: .medium))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.04))
+                                .foregroundColor(.gray)
+                                .cornerRadius(5)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(backend.isBenchmarking)
-                    
-                    Button(action: {
-                        backend.cleanupAndExit()
-                    }) {
-                        Text("Çıkış")
-                            .font(.system(size: 11, weight: .medium))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.04))
-                            .foregroundColor(.gray)
-                            .cornerRadius(5)
-                    }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(22)

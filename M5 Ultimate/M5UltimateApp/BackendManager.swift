@@ -146,6 +146,17 @@ public class BackendManager: ObservableObject {
     @Published public var clusterStatusText: String = "Thunderbolt 5 / 10GbE Hazır"
     @Published public var discoveredPeerCount: Int = 0
     @Published public var discoveredPeerInfo: String = "Ağdaki diğer Mac'ler taranıyor..."
+
+    // ⚡️ 60-Second Real-Time TFLOPS Stress Benchmark
+    @Published public var isBenchmarking: Bool = false
+    @Published public var benchmarkProgress: Double = 0.0
+    @Published public var benchmarkRemainingSec: Int = 60
+    @Published public var benchmarkGpuTFlops: Double = 0.0
+    @Published public var benchmarkAneTFlops: Double = 0.0
+    @Published public var benchmarkTotalTFlops: Double = 0.0
+    @Published public var benchmarkTotalIterations: UInt64 = 0
+    @Published public var benchmarkCompleted: Bool = false
+    @Published public var benchmarkModeName: String = ""
     
     private var telemetryTimer: Timer?
     private var benchmarkProcess: Process?
@@ -187,6 +198,21 @@ public class BackendManager: ObservableObject {
             self.clusterPrimaryCmd = pCmd
             self.clusterSecondaryCmd = sCmd
         }
+    }
+
+    public func startOneMinuteBenchmark() {
+        guard !isBenchmarking else { return }
+        let mode = self.selectedMode.rawValue
+        self.isBenchmarking = true
+        self.benchmarkCompleted = false
+        self.benchmarkProgress = 0.0
+        self.benchmarkRemainingSec = 60
+        M5UltimateWrapper.startTFlopsBenchmark(withMode: Int32(mode), durationSec: 60)
+    }
+
+    public func cancelBenchmark() {
+        M5UltimateWrapper.stopTFlopsBenchmark()
+        self.isBenchmarking = false
     }
     
     private func writeModeToDisk(_ mode: HeteroMode) {
@@ -281,6 +307,33 @@ public class BackendManager: ObservableObject {
                 self.discoveredPeerInfo = "1 Mac Bağlı: \(name) (\(soc), \(ram)GB RAM) - \(link)"
             } else {
                 self.discoveredPeerInfo = "Ağdaki diğer Mac'ler dinleniyor (Bonjour)..."
+            }
+        }
+
+        // 7. Check 60-Second Real-Time TFLOPS Stress Benchmark Status
+        if let bStatus = M5UltimateWrapper.getTFlopsBenchmarkStatus() {
+            let running = (bStatus["is_running"] as? Bool) ?? false
+            let completed = (bStatus["is_completed"] as? Bool) ?? false
+            let progress = (bStatus["progress"] as? Double) ?? 0.0
+            let remSec = (bStatus["remaining_sec"] as? Int) ?? 60
+            let gpuTflops = (bStatus["gpu_tflops"] as? Double) ?? 0.0
+            let aneTflops = (bStatus["ane_tflops"] as? Double) ?? 0.0
+            let totTflops = (bStatus["total_tflops"] as? Double) ?? 0.0
+            let iters = (bStatus["total_iterations"] as? UInt64) ?? 0
+            let mName = (bStatus["mode_name"] as? String) ?? ""
+
+            DispatchQueue.main.async {
+                self.isBenchmarking = running
+                self.benchmarkProgress = progress
+                self.benchmarkRemainingSec = remSec
+                self.benchmarkGpuTFlops = gpuTflops
+                self.benchmarkAneTFlops = aneTflops
+                self.benchmarkTotalTFlops = totTflops
+                self.benchmarkTotalIterations = iters
+                self.benchmarkModeName = mName
+                if completed {
+                    self.benchmarkCompleted = true
+                }
             }
         }
     }

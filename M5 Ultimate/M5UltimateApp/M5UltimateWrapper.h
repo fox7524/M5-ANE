@@ -30,4 +30,9 @@
 + (int)getDiscoveredPeerCount;
 + (NSDictionary *)getDiscoveredPeerAtIndex:(int)index;
 
+// ⚡️ 60-Second Real-Time TFLOPS Stress Benchmark
++ (void)startTFlopsBenchmarkWithMode:(int)mode durationSec:(int)sec;
++ (void)stopTFlopsBenchmark;
++ (NSDictionary *)getTFlopsBenchmarkStatus;
+
 @end
