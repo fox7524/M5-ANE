@@ -95,7 +95,7 @@ struct ProDashboardView: View {
                     }
                     
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("LM Studio backend ikililerine (llama-server, python3.11) doğrudan Mach-O libmetal_interceptor.dylib kütüphanesi enjekte edilir.")
+                        Text("LM Studio llama.cpp backend'ine dinamik GGML_BACKEND_PATH ile temiz ANE+GPU bağlanır. Orijinal ikililer bozulmaz, 100% geri alınabilir.")
                             .font(.system(size: 9.5))
                             .foregroundColor(.gray.opacity(0.8))
                             .lineSpacing(2)
@@ -127,6 +127,49 @@ struct ProDashboardView: View {
                     .background(Color.white.opacity(0.02))
                     .cornerRadius(6)
                 }
+                
+                Divider().background(Color.white.opacity(0.08))
+
+                // Section: Multi-Mac Heterogeneous Cluster
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("ÇOKLU-MAC KÜME SİSTEMİ (CLUSTER)")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.gray)
+                        Spacer()
+                        Text("5 MOD DESTEKLİ")
+                            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+                            .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                    }
+
+                    Picker("", selection: $backend.clusterModeIndex) {
+                        Text("TP").tag(0)
+                        Text("Pipeline").tag(1)
+                        Text("RAM Pool").tag(2)
+                        Text("MoE").tag(3)
+                        Text("Draft").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+
+                    if !backend.clusterPrimaryCmd.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ana Düğüm (Master):")
+                                .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                .foregroundColor(.gray)
+                            Text(backend.clusterPrimaryCmd)
+                                .font(.system(size: 8, design: .monospaced))
+                                .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
+                                .lineLimit(1)
+                        }
+                        .padding(5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.black.opacity(0.3))
+                        .cornerRadius(4)
+                    }
+                }
+                .padding(10)
+                .background(Color.white.opacity(0.02))
+                .cornerRadius(6)
                 
                 Spacer()
             }

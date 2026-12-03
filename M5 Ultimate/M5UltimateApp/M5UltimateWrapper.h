@@ -18,4 +18,12 @@
 + (void)setHighPowerShield:(BOOL)enable;
 + (BOOL)isHighPowerShieldEnabled;
 
+// ⚡️ Multi-Mac Heterogeneous Cluster
++ (int)getClusterModeCount;
++ (NSDictionary *)getClusterModeInfo:(int)modeId;
++ (NSDictionary *)generateClusterPlanForMode:(int)modeId
+                                      engine:(int)engineId
+                                   modelPath:(NSString *)modelPath
+                                 totalLayers:(NSInteger)layers;
+
 @end

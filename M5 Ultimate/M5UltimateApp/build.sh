@@ -17,6 +17,7 @@ mkdir -p "$RESOURCES_DIR"
 # 1. SMC Donanım Kontrolcüsü ve Objective-C++ Wrapper derleme
 echo "[*] SMC Fan Controller & C++ Backend Wrapper derleniyor..."
 clang++ -c -std=c++20 -O3 -fobjc-arc "../../M5 Engines/src/smc_fan_controller.mm" -o smc_fan_controller.o -I"../../M5 Engines/include"
+clang++ -c -std=c++20 -O3 -fobjc-arc "../../M5 Engines/src/m5_cluster_coordinator.mm" -o m5_cluster_coordinator.o -I"../../M5 Engines/include"
 clang++ -c -std=c++20 -O3 -fobjc-arc M5UltimateWrapper.mm -o M5UltimateWrapper.o -I"../../M5 Engines/include"
 
 # 2. ANE Bridge derleme (gerçek Maderix köprüsü — third_party/ANE)
@@ -74,7 +75,7 @@ EOF
 echo "[*] Swift UI derleniyor ve linkleniyor..."
 swiftc App.swift ContentView.swift ProDashboardView.swift BackendManager.swift \
     -import-objc-header M5Ultimate-Bridging-Header.h \
-    M5UltimateWrapper.o smc_fan_controller.o ane_bridge.o \
+    M5UltimateWrapper.o smc_fan_controller.o m5_cluster_coordinator.o ane_bridge.o \
     -lc++ \
     -framework IOKit -framework Foundation -framework SwiftUI -framework AppKit -framework IOSurface \
     -o "$MACOS_DIR/$APP_NAME"

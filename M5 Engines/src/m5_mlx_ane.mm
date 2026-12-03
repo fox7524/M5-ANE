@@ -12,6 +12,7 @@
 #import <objc/message.h>
 #import <dlfcn.h>
 #include "m5_mlx_ane.h"
+#include "m5_telemetry_shm.h"
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -321,6 +322,10 @@ int m5_mlx_ane_linear_fp16(
 
     g_ane_eval_count.fetch_add(1, std::memory_order_relaxed);
     atomic_add_double(g_ane_total_us, elapsed_us);
+
+    double ane_mb = (double)((size_t)K * N * sizeof(uint16_t) + (size_t)M * K * sizeof(uint16_t)) / (1024.0 * 1024.0);
+    m5_telemetry_record_tokens((uint64_t)M, elapsed_us, ane_mb, 0.0);
+    m5_telemetry_set_idle();
 
     return 0;
 }

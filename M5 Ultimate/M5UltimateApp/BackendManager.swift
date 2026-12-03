@@ -136,6 +136,14 @@ public class BackendManager: ObservableObject {
     @Published public var liveTPS: Double = 0.0
     @Published public var isEvaluating: Bool = false
     @Published public var totalTokens: UInt64 = 0
+
+    // ⚡️ Multi-Mac Cluster Architecture (5 Modes)
+    @Published public var clusterModeIndex: Int = 0 {
+        didSet { updateClusterPlan() }
+    }
+    @Published public var clusterPrimaryCmd: String = ""
+    @Published public var clusterSecondaryCmd: String = ""
+    @Published public var clusterStatusText: String = "Thunderbolt 5 / 10GbE Hazır"
     
     private var telemetryTimer: Timer?
     private var benchmarkProcess: Process?
@@ -162,7 +170,20 @@ public class BackendManager: ObservableObject {
             M5UltimateWrapper.setHighPowerShield(true)
         }
 
+        updateClusterPlan()
         startTelemetryLoop()
+    }
+
+    public func updateClusterPlan() {
+        let plan = M5UltimateWrapper.generateClusterPlan(forMode: Int32(clusterModeIndex),
+                                                         engine: 0,
+                                                         modelPath: activeModelName,
+                                                         totalLayers: 32)
+        if let pCmd = plan?["primary_cmd"] as? String,
+           let sCmd = plan?["secondary_cmd"] as? String {
+            self.clusterPrimaryCmd = pCmd
+            self.clusterSecondaryCmd = sCmd
+        }
     }
     
     private func writeModeToDisk(_ mode: HeteroMode) {

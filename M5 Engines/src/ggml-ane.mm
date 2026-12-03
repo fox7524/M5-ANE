@@ -27,6 +27,7 @@
 #include "ggml-backend-impl.h"
 #include "ggml-impl.h" // full struct ggml_cgraph (n_nodes / nodes), like other backends
 #include "ane_linear_kernel.h"
+#include "m5_telemetry_shm.h"
 
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
@@ -498,6 +499,9 @@ static enum ggml_status ane_run_mul_mat(struct ggml_tensor * node) {
                 M, K, N, us);
     }
 
+    double ane_mb = (double)((size_t)K * N * sizeof(uint16_t) + (size_t)M * K * sizeof(uint16_t)) / (1024.0 * 1024.0);
+    m5_telemetry_record_tokens((uint64_t)M, us, ane_mb, 0.0);
+
     // Unpack [M, N] FP16 scratch -> result tensor (honours result row stride).
     const size_t y_row_stride = node->nb[1];
     for (int m = 0; m < M; ++m) {
@@ -549,6 +553,11 @@ static bool ane_is_passthrough(enum ggml_op op) {
 static enum ggml_status be_graph_compute(ggml_backend_t backend, struct ggml_cgraph * cgraph) {
     (void)backend;
 
+    m5_telemetry_shm_t * shm = m5_telemetry_get_shm(true);
+    if (shm) {
+        shm->is_evaluating = 1;
+    }
+
     for (int i = 0; i < cgraph->n_nodes; ++i) {
         struct ggml_tensor * node = cgraph->nodes[i];
 
@@ -561,6 +570,7 @@ static enum ggml_status be_graph_compute(ggml_backend_t backend, struct ggml_cgr
             // The scheduler must never hand us a real compute node we did not
             // advertise support for; failing here keeps the CPU correct.
             fprintf(stderr, "[M5 ANE] unsupported op in graph: %s\n", ggml_op_name(node->op));
+            m5_telemetry_set_idle();
             return GGML_STATUS_FAILED;
         }
 
@@ -574,6 +584,7 @@ static enum ggml_status be_graph_compute(ggml_backend_t backend, struct ggml_cgr
         }
     }
 
+    m5_telemetry_set_idle();
     return GGML_STATUS_SUCCESS;
 }
 

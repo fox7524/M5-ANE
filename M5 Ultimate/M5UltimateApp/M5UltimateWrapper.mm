@@ -1,5 +1,6 @@
 #import "M5UltimateWrapper.h"
 #import "../../M5 Engines/include/smc_fan_controller.h"
+#import "../../M5 Engines/include/m5_cluster_coordinator.h"
 #import <IOKit/IOKitLib.h>
 #include <thread>
 #include <atomic>
@@ -64,6 +65,42 @@ void spoofLoop() {
 
 + (BOOL)isHighPowerShieldEnabled {
     return clpc_get_high_power_status();
+}
+
++ (int)getClusterModeCount {
+    return m5_cluster_get_mode_count();
+}
+
++ (NSDictionary *)getClusterModeInfo:(int)modeId {
+    m5_cluster_mode_info_t info;
+    m5_cluster_get_mode_info((uint32_t)modeId, &info);
+    return @{
+        @"id": @(info.mode_id),
+        @"name": [NSString stringWithUTF8String:info.mode_name ? info.mode_name : ""],
+        @"tag": [NSString stringWithUTF8String:info.mode_tag ? info.mode_tag : ""],
+        @"desc": [NSString stringWithUTF8String:info.mode_desc ? info.mode_desc : ""]
+    };
+}
+
++ (NSDictionary *)generateClusterPlanForMode:(int)modeId
+                                      engine:(int)engineId
+                                   modelPath:(NSString *)modelPath
+                                 totalLayers:(NSInteger)layers {
+    char p_cmd[1024] = {0};
+    char s_cmd[1024] = {0};
+    int rc = m5_cluster_generate_plan(
+        (uint32_t)modeId,
+        (uint32_t)engineId,
+        modelPath ? [modelPath UTF8String] : "model.gguf",
+        (size_t)layers,
+        p_cmd, sizeof(p_cmd),
+        s_cmd, sizeof(s_cmd)
+    );
+    return @{
+        @"success": @(rc == 0),
+        @"primary_cmd": [NSString stringWithUTF8String:p_cmd],
+        @"secondary_cmd": [NSString stringWithUTF8String:s_cmd]
+    };
 }
 
 @end
