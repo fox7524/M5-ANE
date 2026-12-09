@@ -128,7 +128,6 @@ public class BackendManager: ObservableObject {
     @Published public var gpuLoad: Double = 0.0
     @Published public var aneLoad: Double = 0.0
     
-    @Published public var isBenchmarking: Bool = false
     @Published public var fp16TFLOPS: String = "47.2"
     @Published public var int8TOPS: String = "67.5"
     

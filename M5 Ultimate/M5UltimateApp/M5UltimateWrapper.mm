@@ -156,7 +156,7 @@ void spoofLoop() {
         @"total_tflops": @(status.total_tflops),
         @"total_iterations": @(status.total_iterations),
         @"active_mode": @(status.active_mode),
-        @"mode_name": [NSString stringWithUTF8String:status.mode_name ? status.mode_name : ""]
+        @"mode_name": [NSString stringWithUTF8String:(status.mode_name[0] != '\0' ? status.mode_name : "")]
     };
 }
 

@@ -10,6 +10,7 @@
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <IOSurface/IOSurface.h>
 #import <objc/message.h>
+#include <dlfcn.h>
 #include <chrono>
 #include <thread>
 #include <atomic>
@@ -139,6 +140,9 @@ static void run_benchmark_worker(uint32_t mode, int duration_sec) {
         std::vector<uint16_t> W_fp16(N * K, 0x3C00); // 1.0 in FP16
         NSData *milData = [b_generate_ane_linear_mil(K, N, M_ANE) dataUsingEncoding:NSUTF8StringEncoding];
         NSData *weightBlob = b_build_ane_weight_blob(W_fp16.data(), N, K);
+
+        // Load the private AppleNeuralEngine framework so _ANE* classes resolve
+        dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW);
 
         Class ANEInMemDesc = NSClassFromString(@"_ANEInMemoryModelDescriptor");
         Class ANEInMemModel = NSClassFromString(@"_ANEInMemoryModel");

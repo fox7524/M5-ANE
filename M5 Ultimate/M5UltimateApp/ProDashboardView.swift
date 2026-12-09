@@ -327,7 +327,7 @@ struct ProDashboardView: View {
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundColor(.gray)
                         Spacer()
-                        Text(backend.selectedMode.name.uppercased())
+                        Text(backend.selectedMode.title.uppercased())
                             .font(.system(size: 8, weight: .heavy, design: .monospaced))
                             .foregroundColor(Color(red: 0.0, green: 0.88, blue: 0.95))
                     }
